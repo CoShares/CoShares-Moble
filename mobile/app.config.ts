@@ -1,5 +1,5 @@
 import type { ExpoConfig } from "expo/config";
-import { COSHARES_BASE44_APP_ID } from "./src/config/base44";
+const COSHARES_BASE44_APP_ID = "68af168d9a8ec965957c3bb4";
 const config: ExpoConfig = { name: "CoShares", slug: "coshares", scheme: "coshares", version: "0.1.0", orientation: "portrait", userInterfaceStyle: "automatic", newArchEnabled: true, plugins: ["expo-router", "expo-secure-store"], ios: { supportsTablet: true, bundleIdentifier: "com.coshares.mobile", associatedDomains: ["applinks:mobile.coshares.com"] }, android: { package: "com.coshares.mobile", intentFilters: [{ action: "VIEW", autoVerify: true, data: [{ scheme: "https", host: "mobile.coshares.com", pathPrefix: "/auth/callback" }, { scheme: "https", host: "mobile.coshares.com", pathPrefix: "/flow/callback" }], category: ["BROWSABLE", "DEFAULT"] }] }, extra: { base44AppId: process.env.EXPO_PUBLIC_BASE44_APP_ID || COSHARES_BASE44_APP_ID, base44AppBaseUrl: process.env.EXPO_PUBLIC_BASE44_APP_BASE_URL, hostedLoginUrl: process.env.EXPO_PUBLIC_BASE44_HOSTED_LOGIN_URL, eas: { projectId: process.env.EXPO_PUBLIC_EAS_PROJECT_ID } } };
 export default config;
 
