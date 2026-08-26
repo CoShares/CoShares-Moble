@@ -17,6 +17,8 @@ jobs:
       - run: npm install
       - run: npm run typecheck
       - run: npm test
+      - name: Verify safe Base44 production connectivity
+        run: npm run verify:base44
       - run: npx expo config --type public
       - name: Expo startup smoke test
         run: |
@@ -25,3 +27,4 @@ jobs:
           code=$?
           cat /tmp/expo-start.log
           test "$code" -eq 124
+
