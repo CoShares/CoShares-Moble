@@ -1,0 +1,2 @@
+import { describe,expect,it } from "vitest"; import { EnvironmentRefSchema } from "../contracts/v1"; import { environmentQueryKey } from "../src/query/client";
+describe("environment isolation",()=>{it("rejects unknown environments",()=>expect(EnvironmentRefSchema.safeParse({environment:"platform",environmentId:"1"}).success).toBe(false));it("namespaces cache keys by user and environment",()=>expect(environmentQueryKey("u1","club","same","portfolio")).not.toEqual(environmentQueryKey("u1","solo","same","portfolio")));});

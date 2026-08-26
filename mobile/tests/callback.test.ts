@@ -1,0 +1,3 @@
+import { describe, expect, it } from "vitest"; import { parseAuthCallback } from "../src/auth/callback";
+const state="a".repeat(64),token="t".repeat(40);
+describe("auth callback",()=>{it("accepts the development callback",()=>expect(parseAuthCallback(`coshares://auth/callback?access_token=${token}&state=${state}`,state).accessToken).toBe(token));it("rejects foreign origins",()=>expect(()=>parseAuthCallback(`evil://auth/callback?access_token=${token}&state=${state}`,state)).toThrow());it("rejects replay or mismatched state",()=>expect(()=>parseAuthCallback(`coshares://auth/callback?access_token=${token}&state=${state}`,"b".repeat(64))).toThrow());});
