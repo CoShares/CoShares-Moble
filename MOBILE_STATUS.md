@@ -16,6 +16,8 @@ Last updated: August 26, 2026
 - The first native authentication flow is built. It opens the existing hosted CoShares login in the system browser, validates the callback and ten-minute state window, confirms the returned user belongs to the production CoShares Base44 app with `auth.me()`, and then uses the existing production `sendMfaCode` and `verifyMfaCode` functions for SendGrid email verification.
 - A login token remains pending and cannot open the app until the six-digit 2FA code succeeds. After 2FA, the token is stored in device SecureStore and checked with `auth.me()` when the app reopens. Invalid or expired sessions are removed automatically.
 - Authenticated routes now have a session guard. Sign-out removes the active token, pending token, login state, and cached app data. Hosted callback failures show a user-safe message without echoing provider details.
+- Expo development-build support is configured with `expo-dev-client`, an installable Android APK profile, and an iPhone ad-hoc IPA profile. Development builds use separate `com.coshares.mobile.dev` identifiers and the verified hosted login at `https://coshares.base44.app/login`.
+- The `cosharesllc` Expo account now has a CoShares Mobile EAS project. Its project ID is linked in the public app configuration; this is an Expo routing identifier, not a secret.
 
 ## What has passed testing
 
@@ -25,6 +27,7 @@ Last updated: August 26, 2026
 - The Base44 SDK connection proof passed against production. Base44 answered the unauthenticated `auth.me()` request with HTTP 401, "Authentication required to view users." This proves the SDK reached the existing CoShares app and that anonymous access did not return a user session or data.
 - Expo public configuration validation passed.
 - The Expo development server startup smoke test passed in non-interactive offline mode.
+- CI passed again after adding the EAS development client, build profiles, hosted-login URL, and Expo project link.
 - The Base44 reference and existing web application files were not modified.
 
 These results prove that the project installs, compiles, tests, and starts in a Linux CI environment. They do not prove hosted login or native behavior on a phone.
@@ -36,7 +39,9 @@ These results prove that the project installs, compiles, tests, and starts in a 
 - Authenticated production communication is not yet proven. The completed proof deliberately used no token; the next gate requires the approved hosted login to return a real Base44 session on non-production physical-device builds.
 - Hosted Base44 authentication has not been tested on a physical iPhone or Android device.
 - No safe test-account credentials or access to its SendGrid inbox were provided, so a real hosted login, delivered email code, session restoration after process termination, bad-password response, and logout/re-login sequence have not yet been executed. Credentials and codes must not be committed or sent through CI logs.
-- Base44's hosted login URL and approved mobile callback still need to be configured before the end-to-end test can run.
+- The hosted login URL is now configured, but the Base44 side of the `coshares://auth/callback` handoff is not yet proven or approved.
+- No installable EAS artifact exists yet. Expo is waiting for permission to connect the private `CoShares/CoShares-Moble` GitHub repository so it can upload the code and run the builds.
+- An iPhone device build additionally requires an Apple Developer team and registration of each test iPhone for ad-hoc signing. Those credentials and devices have not been verified.
 - iOS and Android signed builds, safe-area behavior, deep-link return, session restoration, and logout have not been device-tested.
 - `npm install` reports 18 transitive dependency audit findings: 11 moderate and 7 high. These must be reviewed before a production release; no forced breaking upgrade was applied automatically.
 - The current app is a foundation and navigation shell, not the complete Club, Solo, and Circle member experience.
@@ -44,9 +49,9 @@ These results prove that the project installs, compiles, tests, and starts in a 
 ## What should happen next
 
 1. Review and merge pull request #2.
-2. Configure an approved Base44 hosted-login callback and EAS project through secure environment settings, not committed secrets.
+2. Approve Expo's GitHub connection for only the CoShares mobile repository, then run the Android development build.
 3. Designate a least-privilege CoShares test member with no brokerage connection and an inbox the founders control. Keep its credentials outside GitHub and CI.
-4. Create non-production iOS and Android development builds, configure the approved callback, and run the first manual script: good login, receive and enter SendGrid 2FA, force-close/reopen, sign out, then attempt a deliberately bad login and confirm the error is clear.
+4. Register the test iPhones with the Apple Developer team, create the iPhone development build, configure the approved Base44 callback, and run the first manual script: good login, receive and enter SendGrid 2FA, force-close/reopen, sign out, then attempt a deliberately bad login and confirm the error is clear.
 5. Capture pass/fail results by platform in this file. Do not inspect or connect brokerage data during this test.
 6. Review the dependency audit report and upgrade affected direct dependencies only where compatible with the selected Expo SDK.
 7. Build Club, Solo, and Circle member features only after the authentication gate passes, keeping the Base44 export read-only and updating this file after every completed task.
