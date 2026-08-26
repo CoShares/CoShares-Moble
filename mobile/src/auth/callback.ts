@@ -1,4 +1,3 @@
-import * as Linking from "expo-linking";
 import { z } from "zod";
 
 const callbackSchema = z.object({ access_token: z.string().min(20), state: z.string().min(32) });
@@ -6,12 +5,12 @@ const allowedDev = { scheme: "coshares", hostname: "auth", path: "callback" };
 const allowedRelease = { scheme: "https", hostname: "mobile.coshares.com", path: "auth/callback" };
 
 export function parseAuthCallback(url: string, expectedState: string) {
-  const parsed = Linking.parse(url);
-  const target = { scheme: parsed.scheme ?? null, hostname: parsed.hostname ?? null, path: parsed.path ?? "" };
+  const parsed = new URL(url);
+  const target = { scheme: parsed.protocol.replace(":", ""), hostname: parsed.hostname || null, path: parsed.pathname.replace(/^\//, "") };
   const allowed = (target.scheme === allowedDev.scheme && target.hostname === allowedDev.hostname && target.path === allowedDev.path) ||
     (target.scheme === allowedRelease.scheme && target.hostname === allowedRelease.hostname && target.path === allowedRelease.path);
   if (!allowed) throw new Error("Untrusted authentication callback");
-  const values = callbackSchema.parse(parsed.queryParams);
+  const values = callbackSchema.parse({ access_token: parsed.searchParams.get("access_token"), state: parsed.searchParams.get("state") });
   if (!timingSafeEqual(values.state, expectedState)) throw new Error("Authentication state mismatch");
   return { accessToken: values.access_token };
 }
