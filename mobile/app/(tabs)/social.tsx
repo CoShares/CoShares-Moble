@@ -1,0 +1,2 @@
+import { StyleSheet, Text, View } from "react-native"; import { colors } from "@/theme/tokens";
+export default function Social(){ return <View style={styles.root}><Text style={styles.title}>Social activity</Text><Text style={styles.copy}>Authorized Club and Circle posts, comments, and reactions will appear here.</Text></View>; } const styles=StyleSheet.create({root:{flex:1,padding:24,backgroundColor:colors.cream},title:{fontSize:24,fontWeight:"800",color:colors.forest},copy:{marginTop:12,color:colors.muted}});
