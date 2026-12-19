@@ -14,7 +14,7 @@ const socialKey=(userId:string|undefined,resource:string)=>["v1",userId,"social"
 const emptyFilters=():SocialFilters=>({search:"",types:new Set(),dateFrom:"",dateTo:""});
 
 export function SocialEditorialFeed(){
- const client=useQueryClient(),[tab,setTab]=useState<SocialTab>("for-you"),[filters,setFilters]=useState<SocialFilters>(emptyFilters),[filterOpen,setFilterOpen]=useState(false);
+ const client=useQueryClient(),[tab,setTab]=useState<SocialTab>("all"),[filters,setFilters]=useState<SocialFilters>(emptyFilters),[filterOpen,setFilterOpen]=useState(false);
  const identity=useQuery({queryKey:["session","current-user"],queryFn:restoreSession,staleTime:60_000});
  const contentKey=socialKey(identity.data?.id,"content"),savedKey=socialKey(identity.data?.id,"saved");
  const content=useQuery({queryKey:contentKey,queryFn:()=>cosharesApi.listPublishedSocialContent(),enabled:!!identity.data?.id,retry:1});

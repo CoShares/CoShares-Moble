@@ -2,6 +2,13 @@
 
 Last updated: December 18, 2026
 
+## December 18: finish batch 2 — Social tabs renamed to All / Briefs / Shifts / CoShares / Playbook / Conversation / Saved
+
+- Social tabs are now All / Briefs / Shifts / CoShares / Playbook / Conversation / Saved (founder decision Dec 18, 2026, replacing For You / Markets / Education / Polls / Saved). Mapping: Briefs = Daily Market Brief, Shifts = The Wealth Shift, CoShares = Inside CoShares, Playbook = The Ownership Playbook, Conversation = The Community Conversation. All shows everything; retired-series items still render in All/Saved with a generic CoShares label.
+- Removed the eight committed `.DS_Store` files from git tracking; the root `.gitignore` (added in the founder Cleanup commit, which also removed the pnpm lockfiles) keeps them out going forward.
+- Verification: strict TypeScript passes and the full Vitest suite passes (see batch report for counts). No Base44/backend changes.
+- Delivery: made in a cloned working copy without GitHub push access or the shared Metro tunnel; apply, push, restart Metro on port 8082 with a cleared cache, force-close the app, and rescan the QR to see the new tabs.
+
 ## December 18: finish batch 1 — repo hygiene, Club-admin brokerage gate, Communities/Organizations web-only, Social streams updated
 
 - Repo hygiene: removed `mobile/.git-backup/` (389 files, the renamed nested .git) and all `.DS_Store` files from git tracking, added a root `.gitignore` (node_modules, .expo, .DS_Store, .git-backup, Archive zips, .env except .env.example, build artifacts) and extended `mobile/.gitignore`. Removed `pnpm-lock.yaml` and `pnpm-workspace.yaml`; npm is the package manager. The Base44 reference zip remains tracked as before. Note: git history still contains the removed files; they are metadata, not secrets.
