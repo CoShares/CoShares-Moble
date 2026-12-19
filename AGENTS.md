@@ -7,7 +7,7 @@ These rules apply to every Codex task in this repository.
 - Build the CoShares native member app with React Native, Expo, and TypeScript for iOS and Android.
 - Base44 is the only backend, database, and identity provider. Do not create a replacement database, user store, or authentication system.
 - The existing Base44 application remains the production web app. Do not edit its frontend, routes, or production behavior from this repository.
-- Platform administration, hidden admin portals, ambassador administration, diagnostics, and native billing administration are outside mobile v1.
+- Full platform administration, hidden admin portals, ambassador administration, diagnostics, and native billing administration remain outside mobile v1. The approved native shell may expose a guarded Platform Admin entry only when the existing Base44 `platform_admin` permission is verified server-side; administrative operations remain out of scope until they have dedicated server authorization and tests.
 
 ## Data and authorization
 
@@ -21,7 +21,7 @@ These rules apply to every Codex task in this repository.
 
 ## Authentication and secrets
 
-- Use Base44 hosted authentication. Never collect user credentials in the native app.
+- Base44 remains the only identity provider. Mobile sign-up and login must use the existing Base44 hosted authentication screen so its configured email, Google, Apple, and other provider options remain available. Never create a second user system or collect provider credentials in the native app.
 - Store access tokens only in secure device storage. Validate callback origin, path, state, expiration, and single use before accepting a session.
 - Never log tokens, secrets, callback URLs containing tokens, raw brokerage payloads, personal financial values, or provider credentials.
 - Clear credentials and all user-scoped caches on logout or account change.
@@ -54,3 +54,12 @@ These rules apply to every Codex task in this repository.
 - Every completed task must update `MOBILE_STATUS.md` before stopping.
 - Keep `MOBILE_STATUS.md` in plain English for the founders. Record what changed, what passed, what is broken or blocked, and the next concrete actions.
 - Do not mark work complete while `MOBILE_STATUS.md` is stale.
+
+## Required mobile delivery verification
+
+- After every task that changes native mobile code, restart the shared Expo/Metro server on port `8082` with a cleared cache. Do not assume Fast Refresh or an already-running Metro process picked up filesystem changes.
+- Use the repository's `mobile` `start:shared` script (with the workspace runtime added to `PATH` when needed) so the tunnel remains on port `8082`.
+- Verify the newly served public `exp.direct` bundle contains a distinctive marker from the completed change before telling the user it is available.
+- Provide the new QR code or tunnel launch instructions and explicitly ask the user to force-close the mobile app before rescanning/reopening it.
+- Source changes and passing tests are not sufficient delivery evidence. Do not claim the phone-visible change is complete until the cache-cleared Metro restart and public-bundle verification have succeeded.
+- If the active Metro process cannot be restarted from the current sandbox, report that delivery blocker immediately and give the exact restart command; do not present the task as delivered.
