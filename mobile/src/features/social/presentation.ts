@@ -2,9 +2,12 @@ import type {SocialContentItem} from "../../models";
 
 export type SocialTab="for-you"|"markets"|"education"|"polls"|"saved";
 export const socialTabs:{id:SocialTab;label:string}[]=[{id:"for-you",label:"For You"},{id:"markets",label:"Markets"},{id:"education",label:"Education"},{id:"polls",label:"Polls"},{id:"saved",label:"Saved"}];
-export const contentLabels:Record<SocialContentItem["contentType"],string>={market_brief:"Market Brief",company_spotlight:"Company Spotlight",investing_education:"CoShares Learn",etf_spotlight:"ETF Spotlight",weekly_recap:"Weekly Recap",weekend_learning:"Weekend Learning",community_poll:"Community Poll",wealth_shift:"Wealth Shift",inside_coshares:"Inside CoShares",ownership_playbook:"Ownership Playbook",community_conversation:"Community Conversation"};
-export const marketTypes=new Set<SocialContentItem["contentType"]>(["market_brief","company_spotlight","etf_spotlight","weekly_recap","wealth_shift","inside_coshares"]);
-export const educationTypes=new Set<SocialContentItem["contentType"]>(["investing_education","weekend_learning","ownership_playbook","community_conversation"]);
+// Current five streams. Retired series keys stay in the record so older
+// items still render, but they carry a generic label and are not filterable.
+export const currentContentTypes:SocialContentItem["contentType"][]=["market_brief","wealth_shift","inside_coshares","ownership_playbook","community_conversation"];
+export const contentLabels:Record<SocialContentItem["contentType"],string>={market_brief:"Daily Market Brief",wealth_shift:"The Wealth Shift",inside_coshares:"Inside CoShares",ownership_playbook:"The Ownership Playbook",community_conversation:"The Community Conversation",company_spotlight:"CoShares",investing_education:"CoShares",etf_spotlight:"CoShares",weekly_recap:"CoShares",weekend_learning:"CoShares",community_poll:"CoShares"};
+export const marketTypes=new Set<SocialContentItem["contentType"]>(["market_brief","wealth_shift"]);
+export const educationTypes=new Set<SocialContentItem["contentType"]>(["inside_coshares","ownership_playbook"]);
 export type SocialFilters={search:string;types:Set<SocialContentItem["contentType"]>;dateFrom:string;dateTo:string};
 export function filterSocialContent(items:SocialContentItem[],tab:SocialTab,savedIds:Set<string>,filters:SocialFilters){
  const query=filters.search.trim().toLowerCase();
@@ -12,7 +15,7 @@ export function filterSocialContent(items:SocialContentItem[],tab:SocialTab,save
  const to=filters.dateTo?new Date(`${filters.dateTo}T23:59:59.999`).getTime():null;
  return items.filter(item=>{
   if(tab==="saved"&&!savedIds.has(item.id))return false;
-  if(!filters.types.size){if(tab==="markets"&&!marketTypes.has(item.contentType))return false;if(tab==="education"&&!educationTypes.has(item.contentType))return false;if(tab==="polls"&&item.contentType!=="community_poll")return false;}
+  if(!filters.types.size){if(tab==="markets"&&!marketTypes.has(item.contentType))return false;if(tab==="education"&&!educationTypes.has(item.contentType))return false;if(tab==="polls"&&item.contentType!=="community_conversation")return false;}
   if(filters.types.size&&!filters.types.has(item.contentType))return false;
   if(query&&!`${item.title} ${item.feedPreview}`.toLowerCase().includes(query))return false;
   const date=new Date(item.publishedAt).getTime();

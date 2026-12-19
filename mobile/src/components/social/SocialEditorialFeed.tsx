@@ -7,7 +7,7 @@ import {SocialCard} from "./SocialCard";
 import {cosharesApi} from "../../services/api";
 import {restoreSession} from "../../services/auth";
 import type {SocialContentItem,SocialSavedItem} from "../../models";
-import {contentLabels,emptySocialMessage,filterSocialContent,socialTabs,type SocialFilters,type SocialTab} from "../../features/social/presentation";
+import {contentLabels,currentContentTypes,emptySocialMessage,filterSocialContent,socialTabs,type SocialFilters,type SocialTab} from "../../features/social/presentation";
 import {colors,spacing} from "../../theme/tokens";
 
 const socialKey=(userId:string|undefined,resource:string)=>["v1",userId,"social",resource] as const;
@@ -38,7 +38,7 @@ export function SocialEditorialFeed(){
 function EditorialSkeleton(){return <View style={s.skeleton}><View style={s.skeletonBadge}/><View style={s.skeletonTitle}/><View style={s.skeletonLine}/><View style={[s.skeletonLine,{width:"72%"}]}/></View>}
 
 function FilterSheet({visible,filters,close,update}:{visible:boolean;filters:SocialFilters;close:()=>void;update:(value:SocialFilters)=>void}){
- const entries=Object.entries(contentLabels) as [SocialContentItem["contentType"],string][];
+ const entries=currentContentTypes.map(type=>[type,contentLabels[type]] as [SocialContentItem["contentType"],string]);
  const toggle=(type:SocialContentItem["contentType"])=>{const types=new Set(filters.types);types.has(type)?types.delete(type):types.add(type);update({...filters,types});};
  return <Modal visible={visible} transparent animationType="slide" onRequestClose={close}><Pressable style={s.overlay} onPress={close}><SafeAreaView edges={["bottom"]} style={s.sheetSafe}><Pressable style={s.sheet} onPress={event=>event.stopPropagation()}><View style={s.handle}/><View style={s.sheetHead}><Text style={s.sheetTitle}>Refine your feed</Text><Pressable onPress={()=>update(emptyFilters())}><Text style={s.reset}>Clear all</Text></Pressable></View><Text style={s.fieldLabel}>CONTENT TYPE</Text><ScrollView style={s.typeList} contentContainerStyle={s.typeGrid}>{entries.map(([type,label])=><Pressable key={type} onPress={()=>toggle(type)} style={[s.typeChip,filters.types.has(type)&&s.typeChipOn]}><Text style={[s.typeChipText,filters.types.has(type)&&s.typeChipTextOn]}>{label}</Text></Pressable>)}</ScrollView><Text style={s.fieldLabel}>PUBLISH DATE</Text><View style={s.dateRow}><TextInput value={filters.dateFrom} onChangeText={dateFrom=>update({...filters,dateFrom})} placeholder="From YYYY-MM-DD" placeholderTextColor={colors.muted} style={s.dateInput}/><TextInput value={filters.dateTo} onChangeText={dateTo=>update({...filters,dateTo})} placeholder="To YYYY-MM-DD" placeholderTextColor={colors.muted} style={s.dateInput}/></View><Pressable onPress={close} style={s.done}><Text style={s.doneText}>Show articles</Text></Pressable></Pressable></SafeAreaView></Pressable></Modal>;
 }

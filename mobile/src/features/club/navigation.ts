@@ -35,3 +35,7 @@ export function hasClubAdministration(role: string | undefined, capabilities: Ca
   const privilegedRole = /(^|[_\s-])(admin|owner|manager)([_\s-]|$)/i.test(role ?? "");
   return privilegedRole && capabilities.some(capability => capability.startsWith("write:") || capability.startsWith("launch:"));
 }
+
+export function isClubAdmin(role: string | undefined | null) {
+  return /(^|[_\s-])(admin|owner)([_\s-]|$)/i.test(role ?? "");
+}

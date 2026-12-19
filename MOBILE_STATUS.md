@@ -2,6 +2,15 @@
 
 Last updated: December 18, 2026
 
+## December 18: finish batch 1 — repo hygiene, Club-admin brokerage gate, Communities/Organizations web-only, Social streams updated
+
+- Repo hygiene: removed `mobile/.git-backup/` (389 files, the renamed nested .git) and all `.DS_Store` files from git tracking, added a root `.gitignore` (node_modules, .expo, .DS_Store, .git-backup, Archive zips, .env except .env.example, build artifacts) and extended `mobile/.gitignore`. Removed `pnpm-lock.yaml` and `pnpm-workspace.yaml`; npm is the package manager. The Base44 reference zip remains tracked as before. Note: git history still contains the removed files; they are metadata, not secrets.
+- Club brokerage management is now admin-only in the native UI: the "Brokerage accounts — Manage and sync" row in Club Portfolio renders only for Club admin/owner roles, and direct navigation to the Club accounts route shows "Admin access required" for non-admins. Server-side enforcement on the Base44 brokerage actions remains the authority and should be verified.
+- Communities and Organizations on the dashboard now say "Web platform only" for every member. The hardcoded TEST preview entries and "Mobile framework preview" data were removed from the production path; tapping either card opens a sheet explaining they are managed on the CoShares web platform. No fake counts or memberships are shown.
+- Social labels and tabs now use the current five streams: Daily Market Brief, The Wealth Shift, Inside CoShares, The Ownership Playbook, and The Community Conversation. Markets shows Brief + Wealth Shift, Education shows Inside CoShares + Ownership Playbook, and Polls shows Community Conversation. Retired series (Company Spotlight, ETF Spotlight, Weekly Recap, Weekend Learning, Community Poll) no longer appear as labels or filters; older items of those types still render in For You/Saved with a generic CoShares label. Tab names remain For You / Markets / Education / Polls / Saved pending a founder decision.
+- Verification: strict TypeScript passes and all 260 Vitest checks across 50 files pass (256 baseline plus new Club-admin gate and Social stream coverage). No Base44/backend changes.
+- Delivery: changes were made in a cloned working copy without GitHub push access or the shared Metro tunnel, so the cache-cleared port 8082 restart and public-bundle verification still need to run on the founder machine after these commits are applied and pushed. Force-close the app before rescanning the QR.
+
 ## December 18: daily snapshot retention and Circle comparison data recovery — FIXED, DEVICE CONFIRMATION PENDING
 
 - Removed the recurring data churn that matched the reported navigation failures. Global queries now retain their verified daily snapshot for 24 hours and do not refetch merely because a page remounted, the connection returned, the app foregrounded, or another tab became active. Circle overview/privacy polling and forced shared-portfolio remount reads were removed. Pull-to-refresh, retry buttons, and successful in-app mutations remain explicit refresh authorities.

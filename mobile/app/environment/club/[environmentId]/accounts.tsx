@@ -7,6 +7,7 @@ import { cosharesApi } from "@/services/api";
 import { hostedFlowService } from "@/services/hosted-flows";
 import { useClubEnvironment } from "@/features/club/useClubEnvironment";
 import { clubBrokerageCatalog } from "@/features/club/brokerage-catalog";
+import { isClubAdmin } from "@/features/club/navigation";
 import { colors, spacing } from "@/theme/tokens";
 
 const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -18,6 +19,7 @@ export default function ClubAccounts(){
  const refreshAfterReturn=async()=>{for(const delay of [0,800,1800]){if(delay)await wait(delay);await refresh();}};
  const connect=useMutation({mutationFn:async(id:string)=>{const result=await cosharesApi.startClubBrokerage(environmentId,id);if(!result.success||!result.redirectUrl)throw new Error(result.error||result.message||"CoShares could not start this Club brokerage connection.");return hostedFlowService.openBrokerageRedirect(result.redirectUrl);},onSuccess:async result=>{if(result.status!=="returned")return;setPicker(false);setStatus({text:"Connection completed. Press Sync to load the Club brokerage records."});await refreshAfterReturn();},onError:(error:Error)=>Alert.alert("Connection unavailable",error.message)});
  const sync=useMutation({mutationFn:()=>cosharesApi.syncClubBrokerage(environmentId),onMutate:()=>setStatus(null),onSuccess:async result=>{setStatus({error:!result.success,text:result.message||result.error||(result.success?"Club brokerage sync completed.":"Club brokerage sync failed.")});await refreshAfterReturn();},onError:(error:Error)=>setStatus({error:true,text:error.message})});
+ if(club.membership&&!isClubAdmin(club.membership.role))return <View style={s.center}><Text style={s.title}>Admin access required.</Text><Text style={s.copy}>Only Club admins can manage Club brokerage accounts.</Text><Pressable onPress={()=>router.back()}><Text style={s.link}>Go back</Text></Pressable></View>;
  if(!club.membership)return <View style={s.center}><Text style={s.title}>Club accounts are unavailable.</Text><Pressable onPress={()=>router.back()}><Text style={s.link}>Go back</Text></Pressable></View>;
  return <SafeAreaView edges={["top"]} style={s.root}><View style={s.header}><Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={()=>router.back()} style={s.circle}><Text style={s.back}>‹</Text></Pressable><View style={s.headCenter}><Text style={s.headTitle}>{club.membership.name}</Text><Text style={s.headMeta}>CLUB ACCOUNTS</Text></View><View style={s.circleGhost}/></View><ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
   <Text style={s.eyebrow}>CLUB BROKERAGE</Text><Text style={s.title}>Your Club accounts, securely connected.</Text><Text style={s.copy}>The same Club connection and ledgers power web and mobile.</Text>
