@@ -48,6 +48,7 @@ function socialContent(record:any){
   sources:jsonArray(record.source_info_json).flatMap(item=>{const parsed=SocialSourceSchema.safeParse(item);return parsed.success?[parsed.data]:[];}),
   pollOptions:jsonArray(record.poll_options_json).filter((item):item is string=>typeof item==="string"),ticker:record.ticker??null,topicKey:record.topic_key??null,
   publishedAt:record.actual_publish_date??generatedAt??record.created_date,generatedAt,eligibleForShareCard:record.eligible_for_share_card===true,
+  imageUrl:record.image_url??record.cover_image_url??record.imageUrl??record.coverImageUrl??record.picture_url??record.photo_url??record.image??null,
  });
 }
 function savedItem(record:any){return SocialSavedItemSchema.parse({id:record.id,contentId:record.content_id,savedAt:record.saved_at??record.created_date});}

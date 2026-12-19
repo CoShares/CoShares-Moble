@@ -2,6 +2,15 @@
 
 Last updated: December 18, 2026
 
+## December 18: finish batch 3 — Settings rows work, feed pictures and Network list ready for Base44
+
+- Profile & Settings: Financial privacy now opens a real native screen listing the member's Circles; each Circle opens the same hosted personal-settings workflow the web uses (participating accounts + six sharing categories), so mobile and web stay in sync. Social safety opens an honest screen: report/block are not live until the Base44 moderation service exists (Prompt 6), with working paths to Social and sharing controls. Account deletion remains plainly unavailable pending its Base44 endpoint. No fake success states.
+- Feed pictures (native half): the Social contract now carries an image URL (adapter accepts image_url / cover_image_url / picture_url and other web aliases, unsafe URLs dropped), and feed cards plus the article screen render it with graceful absence — no placeholder when a post has no picture. Pictures appear as soon as Base44 Prompt 1 returns the field; until then the feed looks exactly as before.
+- Network Size (native half): the dashboard sheet placeholder graphic is replaced with a real member list (avatar or initial, name, shared Club/Circle). Contact email/phone render only when the member's consent flag is explicitly true; the contract strips contact fields otherwise. Until Base44 Prompt 2 returns the member list, the sheet shows the count and an honest "member list is coming soon" state — no fake people.
+- Cleanup: the eight committed `.DS_Store` files are removed from tracking (Batch 2 recorded this but they were still tracked on main).
+- Verification: npm ci clean, strict TypeScript passes, 269/269 Vitest checks across 51 files (260 baseline + 9 new). No Base44/backend changes.
+- Delivery: cloned working copy without GitHub push access or the shared Metro tunnel; apply the changed-files zip, delete the listed `.DS_Store` files, push, restart Metro on port 8082 with a cleared cache, force-close the app, and rescan the QR. Next: run Base44 Prompts 1 and 2 to light up feed pictures and the Network list.
+
 ## December 18: finish batch 2 — Social tabs renamed to All / Briefs / Shifts / CoShares / Playbook / Conversation / Saved
 
 - Social tabs are now All / Briefs / Shifts / CoShares / Playbook / Conversation / Saved (founder decision Dec 18, 2026, replacing For You / Markets / Education / Polls / Saved). Mapping: Briefs = Daily Market Brief, Shifts = The Wealth Shift, CoShares = Inside CoShares, Playbook = The Ownership Playbook, Conversation = The Community Conversation. All shows everything; retired-series items still render in All/Saved with a generic CoShares label.

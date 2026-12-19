@@ -19,7 +19,7 @@ describe("native notification preferences",()=>{
   expect(admin.filter(item=>item.adminOnly).map(item=>item.key)).toEqual(expect.arrayContaining(["club.approvals","club.membershipRequests","circle.membershipRequests"]));
  });
  it("derives eligibility from active dashboard memberships",()=>{
-  const eligibility=notificationEligibility({soloPortfolioValue:0,soloHasConnection:true,soloProfileId:"solo-1",activeClubs:1,activeCircles:1,clubIndividualValue:0,totalValue:0,networkSize:2,dashboard:{apiVersion:"v1",user:{id:"u1",displayName:"D",email:"d@example.com"},clubs:[{id:"c1",displayName:"Club",roleInClub:"admin"}],circles:[{id:"r1",displayName:"Circle",roleInCircle:"member"}]}});
+  const eligibility=notificationEligibility({soloPortfolioValue:0,soloHasConnection:true,soloProfileId:"solo-1",activeClubs:1,activeCircles:1,clubIndividualValue:0,totalValue:0,networkSize:2,networkMembers:[],dashboard:{apiVersion:"v1",user:{id:"u1",displayName:"D",email:"d@example.com"},clubs:[{id:"c1",displayName:"Club",roleInClub:"admin"}],circles:[{id:"r1",displayName:"Circle",roleInCircle:"member"}]}});
   expect(eligibility).toEqual({hasSolo:true,hasClubs:true,hasCircles:true,clubAdmin:true,circleAdmin:false});
  });
  it("allows only known internal deep links",()=>{

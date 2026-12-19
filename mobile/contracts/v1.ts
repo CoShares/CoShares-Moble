@@ -43,6 +43,20 @@ export type BillingStatus=z.infer<typeof BillingStatusSchema>;
 export const AppleTransactionSyncSchema=z.object({verified:z.boolean(),entitlementSynchronized:z.boolean(),duplicate:z.boolean().default(false),message:z.string().optional(),subscription:BillingStatusSchema.shape.subscription.optional()}).passthrough();
 export type AppleTransactionSync=z.infer<typeof AppleTransactionSyncSchema>;
 
+const httpUrlOrNull=(value:unknown)=>{if(typeof value!=="string"||!value.trim())return null;try{const url=new URL(value.trim());return url.protocol==="https:"||url.protocol==="http:"?url.href:null;}catch{return null;}};
+const textOrNull=(value:unknown)=>typeof value==="string"&&value.trim()?value.trim():null;
+// Network members arrive only when Base44 Prompt 2 lands; aliases keep the
+// client tolerant of snake_case/camelCase. Contact fields are stripped
+// unless the member's consent flag is explicitly true (fail-closed).
+export const NetworkMemberSchema=z.object({}).passthrough().transform((raw:any)=>{
+ const contact=(raw.contact&&typeof raw.contact==="object")?raw.contact:{};
+ const consented=raw.contactConsented===true||raw.contact_consented===true||raw.shareContactInfo===true||raw.share_contact_info===true||raw.contactSharingConsent===true||contact.consented===true;
+ const sharedRaw=raw.sharedGroups??raw.shared_groups??raw.sharedEnvironments??raw.shared_environments??[];
+ const sharedGroups=(Array.isArray(sharedRaw)?sharedRaw:[]).map((g:any)=>typeof g==="string"?g:textOrNull(g?.name??g?.displayName??g?.display_name)).filter((g:any):g is string=>!!g);
+ for(const key of["sharedClub","shared_club","sharedCircle","shared_circle","clubName","circleName"]) {const v=textOrNull(raw[key]);if(v&&!sharedGroups.includes(v))sharedGroups.push(v);}
+ return {id:textOrNull(raw.id??raw.userId??raw.user_id??raw.memberId??raw.member_id)??"",name:textOrNull(raw.name??raw.displayName??raw.display_name??raw.fullName??raw.full_name)??"CoShares member",avatarUrl:httpUrlOrNull(raw.avatarUrl??raw.avatar_url??raw.profilePicture??raw.profile_picture??raw.profilePictureUrl??raw.photoUrl??raw.photo_url),sharedGroups,contactConsented:consented,contactEmail:consented?textOrNull(raw.contactEmail??raw.contact_email??contact.email):null,contactPhone:consented?textOrNull(raw.contactPhone??raw.contact_phone??raw.phone??contact.phone):null};
+});
+export type NetworkMember=z.infer<typeof NetworkMemberSchema>;
 export const DashboardResponseSchema = z.object({
   soloPortfolioValue: z.number(),
   soloHasConnection: z.boolean(),
@@ -52,13 +66,16 @@ export const DashboardResponseSchema = z.object({
   clubIndividualValue: z.number(),
   totalValue: z.number(),
   networkSize: z.number().int().nonnegative(),
+  networkMembers: z.array(NetworkMemberSchema).optional(),
+  network_members: z.array(NetworkMemberSchema).optional(),
+  networkPeople: z.array(NetworkMemberSchema).optional(),
   dashboard: z.object({
     apiVersion: z.literal("v1"),
     user: z.object({ id: z.string(), displayName: z.string(), email: z.string().email() }),
     clubs: z.array(z.object({ id: z.string(), displayName: z.string(), roleInClub: z.string(), activeMemberCount: z.number().int().nonnegative().nullable().optional() })),
     circles: z.array(z.object({ id: z.string(), displayName: z.string(), roleInCircle: z.string() })),
   }),
-});
+}).transform(value=>{const {network_members,networkPeople,...rest}=value;return {...rest,networkMembers:value.networkMembers??network_members??networkPeople??[]};});
 export type DashboardResponse = z.infer<typeof DashboardResponseSchema>;
 
 export const PortfolioDtoSchema = z.object({
@@ -202,7 +219,7 @@ export const SocialSourceSchema=z.object({title:z.string(),url:z.string().url().
 export const SocialContentItemSchema=z.object({
  id:z.string().min(1),contentType:SocialContentTypeSchema,categoryLabel:z.string(),title:z.string(),feedPreview:z.string(),fullContent:z.string(),
  sources:z.array(SocialSourceSchema),pollOptions:z.array(z.string()),ticker:NullableString,topicKey:NullableString,publishedAt:z.string(),
- generatedAt:NullableString,eligibleForShareCard:z.boolean(),
+ generatedAt:NullableString,eligibleForShareCard:z.boolean(),imageUrl:z.string().nullable().optional().transform(value=>httpUrlOrNull(value)),
 });
 export const SocialSavedItemSchema=z.object({id:z.string().min(1),contentId:z.string().min(1),savedAt:z.string()});
 export const SocialReactionTypeSchema=z.enum(["insightful","interesting","moving_forward"]);
