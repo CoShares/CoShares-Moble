@@ -1,0 +1,12 @@
+node_modules/
+.expo/
+.DS_Store
+.git-backup/
+Archive.zip
+Archive*.zip
+.env
+.env.*
+!.env.example
+*.ipa
+*.apk
+*.aab
