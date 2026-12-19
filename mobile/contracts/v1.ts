@@ -1,0 +1,215 @@
+import { z } from "zod";
+
+export const EnvironmentRefSchema = z.discriminatedUnion("environment", [
+  z.object({ environment: z.literal("club"), environmentId: z.string().min(1) }),
+  z.object({ environment: z.literal("solo"), environmentId: z.string().min(1) }),
+  z.object({ environment: z.literal("circle"), environmentId: z.string().min(1) }),
+]);
+export type EnvironmentRef = z.infer<typeof EnvironmentRefSchema>;
+
+export const CapabilitySchema = z.enum([
+  "read:overview", "read:portfolio", "read:activity", "read:members",
+  "read:ideas", "read:reports", "write:idea", "write:comment",
+  "write:reaction", "write:vote", "write:manual_contribution",
+  "write:privacy", "launch:broker", "launch:payment",
+]);
+export type Capability = z.infer<typeof CapabilitySchema>;
+
+export const EnvironmentSummarySchema = EnvironmentRefSchema.and(z.object({
+  name: z.string(), role: z.string(), tier: z.string().optional(), capabilities: z.array(CapabilitySchema),
+}));
+
+export const BootstrapResponseSchema = z.object({
+  apiVersion: z.literal("v1"),
+  user: z.object({ id: z.string(), displayName: z.string(), email: z.string().email().optional() }),
+  environments: z.array(EnvironmentSummarySchema),
+});
+export type BootstrapResponse = z.infer<typeof BootstrapResponseSchema>;
+
+export const PlatformAccessResponseSchema = z.object({
+  allowed: z.boolean(),
+  reason: z.string().optional(),
+});
+export type PlatformAccessResponse = z.infer<typeof PlatformAccessResponseSchema>;
+
+export const BillingStatusSchema=z.object({
+ apiVersion:z.literal("v1").optional(),generatedAt:z.string().optional(),
+ subscription:z.object({tier:z.string(),status:z.string(),provider:z.enum(["apple","stripe","sponsored","none","unknown"]),currentPeriodStart:z.string().nullable().optional(),currentPeriodEnd:z.string().nullable().optional(),willRenew:z.boolean().nullable().optional(),sponsored:z.boolean().default(false)}),
+ elite:z.object({eligible:z.boolean(),trialEligible:z.boolean(),trialUsed:z.boolean(),eligibilityReason:z.string().nullable().optional()}),
+ storeKit:z.object({enabled:z.boolean(),verificationReady:z.boolean(),canPurchase:z.boolean(),productIds:z.array(z.string()).default([]),appAccountToken:z.string().uuid().nullable().optional(),unavailableReason:z.string().nullable().optional()}).default({enabled:false,verificationReady:false,canPurchase:false,productIds:[]}),
+ accountDeletion:z.object({supported:z.boolean(),unavailableReason:z.string().nullable().optional()}).default({supported:false}),
+}).passthrough();
+export type BillingStatus=z.infer<typeof BillingStatusSchema>;
+export const AppleTransactionSyncSchema=z.object({verified:z.boolean(),entitlementSynchronized:z.boolean(),duplicate:z.boolean().default(false),message:z.string().optional(),subscription:BillingStatusSchema.shape.subscription.optional()}).passthrough();
+export type AppleTransactionSync=z.infer<typeof AppleTransactionSyncSchema>;
+
+export const DashboardResponseSchema = z.object({
+  soloPortfolioValue: z.number(),
+  soloHasConnection: z.boolean(),
+  soloProfileId: z.string().nullable(),
+  activeClubs: z.number().int().nonnegative(),
+  activeCircles: z.number().int().nonnegative(),
+  clubIndividualValue: z.number(),
+  totalValue: z.number(),
+  networkSize: z.number().int().nonnegative(),
+  dashboard: z.object({
+    apiVersion: z.literal("v1"),
+    user: z.object({ id: z.string(), displayName: z.string(), email: z.string().email() }),
+    clubs: z.array(z.object({ id: z.string(), displayName: z.string(), roleInClub: z.string(), activeMemberCount: z.number().int().nonnegative().nullable().optional() })),
+    circles: z.array(z.object({ id: z.string(), displayName: z.string(), roleInCircle: z.string() })),
+  }),
+});
+export type DashboardResponse = z.infer<typeof DashboardResponseSchema>;
+
+export const PortfolioDtoSchema = z.object({
+  environment: z.enum(["club", "solo", "circle"]), environmentId: z.string(),
+  connection: z.object({ connected: z.boolean(), provider: z.string().optional(), lastSyncedAt: z.string().optional() }),
+  balances: z.array(z.object({ currency: z.string(), cash: z.number().nullable(), marketValue: z.number().nullable(), totalValue: z.number().nullable() })),
+  holdings: z.array(z.object({ symbol: z.string(), name: z.string().optional(), assetType:z.string().optional(), quantity: z.number().nullable(), price: z.number().nullable(), marketValue: z.number().nullable(), costBasis:z.number().nullable().optional(), gainLoss: z.number().nullable(), gainLossPct:z.number().nullable().optional() })),
+  activity: z.array(z.object({ id: z.string(), type: z.string(), symbol: z.string().optional(), description:z.string().optional(), assetType:z.string().optional(), amount: z.number().nullable(), quantity:z.number().nullable().optional(), price:z.number().nullable().optional(), date: z.string().nullable(), status: z.string().optional() })),
+  allocation:z.object({byAssetType:z.array(z.object({assetType:z.string(),marketValue:z.number(),allocationPct:z.number()})),totalInvested:z.number()}).optional(),
+  performance:z.object({portfolioValue:z.number(),totalCost:z.number().nullable(),totalGain:z.number().nullable(),totalGainPct:z.number().nullable(),unrealizedGainLoss:z.number().nullable()}).optional(),
+  closedPositions:z.array(z.object({positionKey:z.string(),symbol:z.string(),securityName:z.string().nullable().optional(),assetType:z.string().nullable().optional(),costBasis:z.number(),proceeds:z.number(),totalGainLoss:z.number(),returnPct:z.number(),closeDate:z.string().nullable().optional()}).passthrough()).default([]),
+  privacyFiltered: z.boolean(),
+});
+export type PortfolioDto = z.infer<typeof PortfolioDtoSchema>;
+
+const ClubString=z.string().nullable().optional(),ClubNumber=z.number().nullable().optional();
+const ClubContributionItemSchema=z.object({
+ id:z.string(),userId:ClubString,memberName:z.string().optional(),memberEmail:ClubString,amount:z.number(),status:z.string(),date:ClubString,weekKey:ClubString,source:ClubString,notes:ClubString,type:ClubString,
+ paymentStatus:ClubString,paymentReference:ClubString,memberVerified:z.boolean().nullable().optional(),clubVerified:z.boolean().nullable().optional(),submittedAt:ClubString,approvedAt:ClubString,reviewedBy:ClubString,
+}).passthrough();
+const ClubWeekSchema=z.object({
+ id:z.string(),userId:z.string(),userName:z.string(),weekKey:z.string(),weekStart:z.string(),weekEnd:z.string(),totalAmount:z.number(),status:z.string(),isHistorical:z.boolean(),reviewedBy:z.string(),reviewedAt:z.string(),rejectionReason:z.string(),catchUpAmount:ClubNumber,
+}).passthrough();
+const ClubCatchUpSchema=z.object({id:z.string(),userId:ClubString,userName:z.string(),periodKey:z.string(),amount:ClubNumber,status:z.string(),asOfDate:ClubString,notes:ClubString}).passthrough();
+export const ClubDataSchema=z.object({
+ apiVersion:z.string().optional(),generatedAt:z.string().optional(),
+ club:z.object({id:z.string(),name:z.string(),role:z.string(),tier:z.string().optional(),capabilities:z.array(z.string()).default([]),memberCount:z.number().int().nonnegative().optional(),description:ClubString,status:ClubString}).passthrough(),
+ overview:z.object({totalValue:ClubNumber,portfolioValue:ClubNumber,bankValue:ClubNumber,clubTotalValue:ClubNumber,contributionTotal:ClubNumber,clubContributionTotal:ClubNumber,ownershipPercent:ClubNumber,memberValue:ClubNumber,recentActivity:z.array(z.object({id:z.string(),title:z.string(),detail:z.string().optional(),value:ClubString,date:ClubString}).passthrough()).default([]),onboarding:z.array(z.object({id:z.string(),label:z.string(),complete:z.boolean()}).passthrough()).default([])}).passthrough().default({}),
+ brokerage:z.object({connected:z.boolean(),activeSource:ClubString,brokerageName:ClubString,status:ClubString,lastSynced:ClubString,accountCount:z.number().int().nonnegative()}).passthrough().optional(),
+ portfolio:PortfolioDtoSchema.optional(),
+ governance:z.object({proposals:z.array(z.object({id:z.string(),title:z.string(),description:ClubString,status:z.string(),deadline:ClubString,yesVotes:z.number().default(0),noVotes:z.number().default(0),abstainVotes:z.number().default(0),userVote:ClubString,canVote:z.boolean().default(false)}).passthrough()).default([])}).passthrough().default({proposals:[]}),
+ contributions:z.object({
+  total:ClubNumber,myTotal:ClubNumber,ownershipPercent:ClubNumber,
+  items:z.array(ClubContributionItemSchema).default([]),weekSubmissions:z.array(ClubWeekSchema).default([]),pendingApprovals:z.array(ClubWeekSchema).default([]),catchUp:z.array(ClubCatchUpSchema).default([]),
+  placeholders:z.array(z.object({id:z.string(),displayName:z.string(),notes:z.string(),status:z.string(),assignedUserId:ClubString,assignedUserName:ClubString}).passthrough()).default([]),
+  payment:z.object({stripeEnabled:z.boolean().default(false),memberVerified:z.boolean().default(false),clubVerified:z.boolean().default(false),checkoutUrl:ClubString,unavailableReason:ClubString}).passthrough().default({stripeEnabled:false,memberVerified:false,clubVerified:false}),
+  settings:z.record(z.string(),z.unknown()).default({}),
+ }).passthrough().default({items:[],weekSubmissions:[],pendingApprovals:[],catchUp:[],placeholders:[],payment:{stripeEnabled:false,memberVerified:false,clubVerified:false},settings:{}}),
+ reports:z.array(z.object({id:z.string(),title:z.string(),period:ClubString,status:z.string().optional(),generatedAt:ClubString,summary:z.unknown().optional(),url:ClubString}).passthrough()).default([]),
+ coach:z.object({available:z.boolean().default(false),lockedReason:ClubString,clubId:ClubString,models:z.array(z.object({id:z.string(),label:z.string(),creditCostPer1kTokens:z.number(),isDefault:z.boolean()}).passthrough()).default([]),useDataAllowed:z.boolean().default(false),allowMemberClubCredits:z.boolean().default(false),conversations:z.array(z.object({id:z.string(),title:z.string(),preview:ClubString,updatedAt:ClubString}).passthrough()).default([]),conversation:z.object({id:z.string(),title:z.string()}).passthrough().nullable().default(null),messages:z.array(z.object({id:z.string(),role:z.enum(["user","assistant","system"]),content:z.string(),createdAt:ClubString}).passthrough()).default([]),memory:z.array(z.object({id:z.string(),content:z.string(),category:ClubString,createdAt:ClubString}).passthrough()).default([]),credits:z.record(z.string(),z.unknown()).default({})}).passthrough().default({available:false,models:[],useDataAllowed:false,allowMemberClubCredits:false,conversations:[],conversation:null,messages:[],memory:[],credits:{}}),
+ checklist:z.object({steps:z.array(z.object({key:z.string(),title:z.string(),description:z.string(),icon:z.string(),completed:z.boolean()}).passthrough()).default([]),completedCount:z.number().int().nonnegative().default(0),totalCount:z.number().int().nonnegative().default(0),completedAt:ClubString}).passthrough().default({steps:[],completedCount:0,totalCount:0}),
+ more:z.object({members:z.array(z.object({id:z.string(),userId:ClubString,name:z.string(),role:z.string(),ownershipPercent:ClubNumber,contributionPercent:ClubNumber,contributionTotal:ClubNumber,totalValue:ClubNumber,email:ClubString,status:ClubString}).passthrough()).default([]),documents:z.array(z.object({id:z.string(),title:z.string(),url:ClubString,date:ClubString}).passthrough()).default([]),settings:z.record(z.string(),z.unknown()).default({}),adminActions:z.array(z.string()).default([])}).passthrough().default({members:[],documents:[],settings:{},adminActions:[]})
+}).passthrough();
+export const ClubMutationSchema=z.object({success:z.boolean(),message:z.string().optional(),code:z.string().optional(),updatedAt:z.string().optional()}).passthrough();
+export type ClubData=z.infer<typeof ClubDataSchema>;export type ClubMutation=z.infer<typeof ClubMutationSchema>;
+
+const CircleString=z.string().nullable().optional();
+const CirclePage=<T extends z.ZodTypeAny>(item:T)=>z.object({items:z.array(item).default([]),total:z.number().int().nonnegative().default(0),hasMore:z.boolean().default(false),nextCursor:CircleString}).passthrough();
+export const CircleIdentitySchema=z.object({id:z.string(),display_name:z.string(),description:z.string().default(""),image_url:z.string().default(""),tier:z.string().default("free"),status:z.string().default("active"),membership_mode:z.string().default("invite_only"),comparison_mode:z.enum(["benchmark","group"]).default("benchmark"),member_limit:z.number().default(0),active_member_count:z.number().default(0),community_id:z.string().default(""),organization_id:z.string().default(""),created_by_user_id:z.string().default(""),created_date:z.string().default(""),my_role:z.string().default("member"),my_membership_status:z.string().default("active")}).passthrough();
+export const CircleMemberSchema=z.object({id:z.string(),user_id:z.string().default(""),user_name:z.string().default(""),user_email:z.string().default(""),role_in_circle:z.string().default("member"),membership_status:z.string().default("active"),joined_date:z.string().default("")}).passthrough();
+export const CircleIdeaSchema=z.object({id:z.string(),title:z.string().default(""),description:z.string().default(""),ticker:z.string().default(""),thesis:z.string().default(""),conviction_score:z.number().nullable().optional(),status:z.string().default("open"),created_by_user_id:z.string().default(""),created_by_name:z.string().default(""),created_date:z.string().default(""),updated_date:z.string().default(""),reaction_summary:z.record(z.string(),z.unknown()).default({})}).passthrough();
+export const CircleActivityItemSchema=z.object({id:z.string(),activity_type:z.string().default(""),description:z.string().default(""),user_id:z.string().default(""),user_name:z.string().default(""),metadata:z.record(z.string(),z.unknown()).default({}),created_date:z.string().default("")}).passthrough();
+export const CircleHoldingSchema=z.object({id:z.string(),circleId:z.string(),memberId:z.string(),security:z.string(),assetType:z.string(),shares:z.number(),costBasis:z.number(),marketValue:z.number(),unrealizedGainLoss:z.number(),valuationDate:z.string(),brokerageAccountId:z.string(),created_date:z.string()}).passthrough();
+export const CircleTransactionSchema=z.object({id:z.string(),circleId:z.string(),memberId:z.string(),transactionId:z.string(),tradeDate:z.string(),type:z.string(),security:z.string(),shares:z.number(),price:z.number(),amount:z.number(),brokerageAccountId:z.string(),created_date:z.string()}).passthrough();
+const CircleNullableNumber=z.number().nullable();
+export const CirclePrivacyCategoriesSchema=z.object({open_holdings:z.boolean(),position_details:z.boolean(),closed_positions:z.boolean(),cash_balance:z.boolean(),gain_loss:z.boolean(),performance:z.boolean()}).passthrough();
+const CircleSharedVisibilitySchema=z.object({symbol:z.boolean(),quantity:z.boolean(),price:z.boolean(),market_value:z.boolean(),cost_basis:z.boolean(),gain_loss:z.boolean()}).passthrough();
+export const CircleSharedHoldingSchema=z.object({member_name:z.string(),member_id:z.string(),symbol:z.string(),security_name:z.string().default(""),quantity:CircleNullableNumber,price:CircleNullableNumber,market_value:CircleNullableNumber,cost_basis:CircleNullableNumber,gain_loss:CircleNullableNumber,gain_loss_pct:CircleNullableNumber,asset_type:z.string(),brokerage_name:z.string().default(""),_vis:CircleSharedVisibilitySchema,_show_performance:z.boolean(),_admin_overridden:z.boolean().default(false),privacy_categories:CirclePrivacyCategoriesSchema.optional(),privacy_authorized:z.boolean().optional(),is_viewer:z.boolean().default(false)}).passthrough();
+export const CircleSharedAllocationSchema=z.object({member_name:z.string(),member_id:z.string(),asset_type:z.string(),market_value:z.number(),pct:z.number(),privacy_categories:CirclePrivacyCategoriesSchema.optional(),privacy_authorized:z.boolean().optional(),is_viewer:z.boolean().default(false)}).passthrough();
+export const CircleSharedPerformanceSchema=z.object({member_name:z.string(),member_id:z.string(),total_value:CircleNullableNumber,cost_basis:CircleNullableNumber,gain_loss:CircleNullableNumber,gain_loss_pct:CircleNullableNumber,show_balances:z.boolean(),show_gains:z.boolean(),show_performance:z.boolean(),is_viewer:z.boolean().default(false),admin_comparison_allowed:z.boolean().optional(),member_privacy_authorized:z.boolean().optional(),privacy_categories:CirclePrivacyCategoriesSchema.optional(),privacy_authorized:z.boolean().optional()}).passthrough();
+export const CircleSharedClosedPositionSchema=z.object({member_name:z.string(),member_id:z.string(),position_key:z.string(),symbol:z.string(),security_name:z.string().default(""),asset_type:z.string().default(""),quantity:CircleNullableNumber,cost_basis:CircleNullableNumber,proceeds:CircleNullableNumber,short_term_gain_loss:CircleNullableNumber,long_term_gain_loss:CircleNullableNumber,total_gain_loss:CircleNullableNumber,return_pct:CircleNullableNumber,open_date:CircleString,close_date:CircleString,_admin_overridden:z.boolean().default(false),privacy_categories:CirclePrivacyCategoriesSchema.optional(),privacy_authorized:z.boolean().optional(),is_viewer:z.boolean().default(false)}).passthrough();
+export const CircleSharedActivitySchema=z.object({member_name:z.string(),member_id:z.string(),activity_type:z.string().default(""),raw_type:z.string().default(""),symbol:z.string().default(""),security_name:z.string().default(""),description:z.string().default(""),asset_type:z.string().default(""),side:z.string().default(""),amount:CircleNullableNumber,quantity:CircleNullableNumber,price:CircleNullableNumber,fees:CircleNullableNumber,trade_date:z.string().default(""),settlement_date:CircleString,currency:z.string().default("USD"),status:z.string().default(""),brokerage_name:z.string().default(""),account_name:z.string().default(""),privacy_categories:CirclePrivacyCategoriesSchema.optional(),privacy_authorized:z.boolean().optional(),is_viewer:z.boolean().default(false)}).passthrough();
+export const CircleSharedCategoryFlagsSchema=z.object({holdingsEnabled:z.boolean(),balancesEnabled:z.boolean(),allocationsEnabled:z.boolean(),performanceEnabled:z.boolean(),gainsEnabled:z.boolean(),cashEnabled:z.boolean(),transactionsEnabled:z.boolean(),closedPositionsEnabled:z.boolean()}).passthrough();
+export const CircleDataSchema=z.object({
+ apiVersion:z.string().optional(),generatedAt:z.string().optional(),section:z.string(),circle:CircleIdentitySchema.optional(),isAdmin:z.boolean().optional(),isPremium:z.boolean().optional(),roleInCircle:z.string().optional(),member_count:z.number().int().nonnegative().optional(),
+ recent_ideas:z.array(CircleIdeaSchema).default([]),recent_activity:z.array(CircleActivityItemSchema).default([]),pending_join_requests:z.array(z.object({id:z.string()}).passthrough()).default([]),
+ members:z.array(CircleMemberSchema).default([]),ideas:z.array(CircleIdeaSchema).default([]),activity:z.array(CircleActivityItemSchema).default([]),watchlists:z.array(z.object({id:z.string(),name:z.string()}).passthrough()).default([]),reports:z.array(z.object({id:z.string(),report_id:z.string().default(""),report_name:z.string().default(""),reporting_period:z.string().default(""),generated_at:z.string().default(""),generated_by_name:z.string().default(""),pdf_file_url:z.string().default(""),summary:z.unknown().optional()}).passthrough()).default([]),
+ privacy:z.object({id:z.string(),user_id:z.string(),show_balances:z.boolean().default(false),show_holdings:z.boolean().default(false),show_transactions:z.boolean().default(false),show_gains_losses:z.boolean().default(false),show_allocations:z.boolean().default(false),show_performance:z.boolean().default(false),show_cash:z.boolean().default(false),show_brokerage_activity:z.boolean().default(false),show_closed_positions:z.boolean().default(false),privacy_categories:CirclePrivacyCategoriesSchema.optional(),holdings_privacy:z.array(z.unknown()).default([]),updated_date:CircleString,can_update:z.boolean().default(false)}).passthrough().nullable().optional(),
+ sharedHoldings:z.array(CircleSharedHoldingSchema).optional(),sharedActivities:z.array(CircleSharedActivitySchema).optional(),sharedAllocations:z.array(CircleSharedAllocationSchema).optional(),sharedPerformance:z.array(CircleSharedPerformanceSchema).optional(),sharedClosedPositions:z.array(CircleSharedClosedPositionSchema).optional(),categoryFlags:CircleSharedCategoryFlagsSchema.optional(),adminPrivacyMode:z.string().optional(),adminOverrides:z.array(z.string()).optional(),benchmark:z.object({label:z.string().default("Benchmark"),return_pct:CircleNullableNumber,as_of_date:CircleString}).passthrough().optional(),
+ holdings:CirclePage(CircleHoldingSchema).optional(),transactions:CirclePage(CircleTransactionSchema).optional(),conversations:z.union([z.array(z.object({id:z.string(),title:z.string()}).passthrough()),CirclePage(z.object({id:z.string(),title:z.string()}).passthrough())]).optional(),conversation:z.object({id:z.string(),title:z.string(),messages:z.array(z.object({role:z.string(),content:z.string()}).passthrough()).default([])}).passthrough().optional(),memories:z.array(z.object({id:z.string(),content:z.string()}).passthrough()).default([]),messages:CirclePage(z.object({id:z.string(),role:z.string().nullable().optional(),content:z.string().nullable().optional()}).passthrough()).optional(),
+ ai_credits:z.object({tier:z.string().default("free"),circle_monthly_credits:z.number().default(0),circle_credits_balance:z.number().default(0),circle_credits_used:z.number().default(0),circle_period_end:z.string().default("")}).passthrough().optional(),models:z.unknown().optional(),pending_invitations:z.array(z.object({id:z.string(),email:z.string(),role_offered:z.string(),status:z.string(),created_date:z.string()}).passthrough()).default([]),total:z.number().optional(),hasMore:z.boolean().optional(),nextCursor:CircleString
+}).passthrough();
+export const CircleSharedPortfolioResponseSchema=CircleDataSchema.extend({section:z.literal("shared_portfolio"),sharedHoldings:z.array(CircleSharedHoldingSchema),sharedActivities:z.array(CircleSharedActivitySchema),sharedAllocations:z.array(CircleSharedAllocationSchema),sharedPerformance:z.array(CircleSharedPerformanceSchema),sharedClosedPositions:z.array(CircleSharedClosedPositionSchema),categoryFlags:CircleSharedCategoryFlagsSchema});
+export const CircleMutationSchema=z.object({apiVersion:z.string().optional(),generatedAt:z.string().optional(),action:z.string(),error:z.object({code:z.string(),message:z.string()}).optional()}).passthrough();
+export type CircleData=z.infer<typeof CircleDataSchema>;export type CircleMutation=z.infer<typeof CircleMutationSchema>;
+export const InteractionChannelSchema=z.enum(["everyone","co_leader","admin"]);
+export const InteractionReactionSchema=z.enum(["like","love","celebrate","insightful","support"]);
+export const InteractionReactionSummarySchema=z.object({total:z.number().int().nonnegative().default(0),counts:z.record(z.string(),z.number()).default({}),mine:InteractionReactionSchema.nullable().default(null)}).passthrough();
+const InteractionCommentBaseSchema=z.object({id:z.string(),parent_comment_id:z.string().default(""),user_id:z.string().default(""),user_name:z.string().default("Member"),body:z.string().default(""),created_date:z.string().default(""),edited_at:z.string().nullable().optional(),is_deleted:z.boolean().default(false),reactions:InteractionReactionSummarySchema.default({total:0,counts:{},mine:null}),can_edit:z.boolean().default(false),can_delete:z.boolean().default(false)}).passthrough();
+export const InteractionCommentSchema=InteractionCommentBaseSchema.extend({replies:z.array(InteractionCommentBaseSchema).default([])});
+export const InteractionFeedPostSchema=z.object({id:z.string(),user_id:z.string().default(""),user_name:z.string().default("Member"),body:z.string().default(""),channel:InteractionChannelSchema.default("everyone"),created_date:z.string().default(""),edited_at:z.string().nullable().optional(),pinned:z.boolean().default(false),pinned_at:z.string().nullable().optional(),images:z.array(z.object({file_uri:z.string(),name:z.string().default("")}).passthrough()).default([]),reactions:InteractionReactionSummarySchema.default({total:0,counts:{},mine:null}),comments:z.array(InteractionCommentSchema).default([]),comment_count:z.number().int().nonnegative().default(0),can_edit:z.boolean().default(false),can_delete:z.boolean().default(false),can_comment:z.boolean().default(false),can_react:z.boolean().default(true),can_pin:z.boolean().default(false),unread:z.boolean().default(false)}).passthrough();
+export const InteractionPollSchema=z.object({id:z.string(),question:z.string(),channel:InteractionChannelSchema.default("everyone"),status:z.string().default("open"),closes_at:z.string().nullable().optional(),created_date:z.string().default(""),created_by_user_id:z.string().default(""),created_by_name:z.string().default("Member"),options:z.array(z.object({index:z.number().int(),text:z.string(),votes:z.number().int().nonnegative().default(0),pct:z.number().nonnegative().default(0)})).default([]),total_votes:z.number().int().nonnegative().default(0),my_vote:z.number().int().nullable().default(null),can_vote:z.boolean().default(false),can_close:z.boolean().default(false),unread:z.boolean().default(false)}).passthrough();
+export const InteractionFeedSchema=z.object({section:z.literal("feed").optional(),channel:InteractionChannelSchema,channels:z.array(InteractionChannelSchema).default([]),can_post:z.record(z.string(),z.boolean()).default({}),can_comment:z.boolean().default(false),can_create_poll:z.boolean().default(false),can_manage:z.boolean().default(false),unread:z.record(z.string(),z.number()).default({}),unread_total:z.number().int().nonnegative().default(0),posts:z.array(InteractionFeedPostSchema).default([]),polls:z.array(InteractionPollSchema).default([]),last_read_at:z.union([z.string(),z.number()]).nullable().optional()}).passthrough();
+const InteractionTaskAssignmentSchema=z.object({id:z.string(),task_id:z.string(),user_id:z.string(),user_name:z.string().default(""),status:z.string().default("open"),completed_at:z.string().nullable().optional(),last_read_at:z.string().nullable().optional()}).passthrough();
+const InteractionTaskMessageSchema=z.object({id:z.string(),task_id:z.string(),user_id:z.string(),user_name:z.string().default(""),body:z.string(),from_leader:z.boolean().default(false),created_date:z.string().default("")}).passthrough();
+const InteractionTaskSchema=z.object({id:z.string(),title:z.string(),instructions:z.string().default(""),due_date:z.string().nullable().optional(),status:z.string().default("open"),created_by_user_id:z.string().default(""),created_by_name:z.string().default(""),created_date:z.string().default(""),my_assignment:InteractionTaskAssignmentSchema.nullable().optional(),my_status:z.string().nullable().optional(),done_count:z.number().int().nonnegative().default(0),assignee_count:z.number().int().nonnegative().default(0),unread:z.boolean().default(false),can_complete:z.boolean().default(false),can_manage:z.boolean().default(false),messages:z.array(InteractionTaskMessageSchema).default([]),external_link_url:z.string().default(""),external_link_label:z.string().default(""),link_type:z.string().default("none"),link_id:z.string().default(""),link_label:z.string().default("")}).passthrough();
+export const InteractionTasksSchema=z.object({section:z.literal("tasks").optional(),tasks:z.array(InteractionTaskSchema).default([]),assignments:z.array(InteractionTaskAssignmentSchema).default([]),messages:z.array(InteractionTaskMessageSchema).default([]),unread:z.number().int().nonnegative().default(0),can_manage:z.boolean().default(false),me_id:z.string().default("")}).passthrough();
+export const InteractionMeetingSchema=z.object({id:z.string(),title:z.string(),meeting_at:z.string(),meeting_format:z.string().default("in_person"),meeting_link:z.string().default(""),location:z.string().default(""),agenda:z.string().default(""),notes:z.string().default(""),decisions:z.string().default(""),attendees:z.array(z.unknown()).default([]),created_by_user_id:z.string().default(""),created_by_name:z.string().default(""),created_date:z.string().default(""),unread:z.boolean().default(false)}).passthrough();
+export const InteractionMeetingsSchema=z.object({section:z.literal("meetings").optional(),meetings:z.array(InteractionMeetingSchema).default([]),unread:z.number().int().nonnegative().default(0),can_manage:z.boolean().default(false)}).passthrough();
+export const InteractionMutationSchema=z.object({action:z.string(),post:InteractionFeedPostSchema.optional(),comment:InteractionCommentBaseSchema.optional(),poll:InteractionPollSchema.optional(),task:InteractionTaskSchema.optional(),assignment:InteractionTaskAssignmentSchema.optional(),message:InteractionTaskMessageSchema.optional(),meeting:InteractionMeetingSchema.optional(),unread:z.record(z.string(),z.number()).optional(),total:z.number().optional(),deleted:z.boolean().optional()}).passthrough();
+
+const NullableNumber = z.number().nullable();
+const NullableString = z.string().nullable();
+const PagedSchema = <T extends z.ZodTypeAny>(item: T) => z.object({ items: z.array(item), total: z.number().int().nonnegative(), hasMore: z.boolean(), nextCursor: NullableString });
+const SoloEnvelopeSchema = z.object({ apiVersion: z.literal("v1"), generatedAt: z.string() });
+export const SoloIdentitySchema = z.object({ soloProfileId:z.string(), userId:z.string(), displayName:z.string(), investmentStrategy:NullableString.or(z.string()), strategyNotes:NullableString.or(z.string()), wizardCompleted:z.boolean(), onboardingSteps:z.array(z.unknown()), createdAt:NullableString.or(z.string()), updatedAt:NullableString.or(z.string()) });
+export const SoloSummarySchema = z.object({ portfolioValue:z.number(), investedValue:z.number(), cashValue:z.number(), holdingsCount:z.number().int().nonnegative(), accountsCount:z.number().int().nonnegative(), activityCount:z.number().int().nonnegative() });
+export const SoloBrokerageSchema = z.object({ connected:z.boolean(), activeSource:NullableString.or(z.string()), brokerageName:NullableString.or(z.string()), status:NullableString.or(z.string()), lastSynced:NullableString.or(z.string()), lastTxSyncDate:NullableString.or(z.string()), accountCount:z.number().int().nonnegative(), txSynced:z.boolean(), initialBackfillCompleted:z.boolean() });
+export const SoloBrokerageDetailSchema=SoloEnvelopeSchema.extend({brokerages:z.array(z.object({id:z.string(),provider:z.string().optional(),name:z.string(),status:z.string(),lastSynced:NullableString.or(z.string()),accounts:z.array(z.object({id:z.string(),name:z.string(),maskedLast4:NullableString.or(z.string()),selected:z.boolean(),lastSynced:NullableString.or(z.string())}))})),catalog:z.array(z.object({id:z.string(),name:z.string()})).default([]),eligibility:z.object({tier:z.string(),isElite:z.boolean(),canUseSnaptrade:z.boolean(),canUseConnecttrade:z.boolean(),maxConnections:z.number(),activeSource:NullableString.or(z.string()),currentConnections:z.number().int().nonnegative()})});
+export const SoloBrokerageActionSchema=z.object({apiVersion:z.literal("v1").optional(),generatedAt:z.string().optional(),success:z.boolean(),status:z.string().optional(),lastSynced:NullableString.or(z.string()).optional(),redirectUrl:NullableString.or(z.string()).optional(),message:NullableString.or(z.string()).optional(),error:NullableString.or(z.string()).optional(),code:NullableString.or(z.string()).optional(),updated:z.number().optional(),provider:z.string().optional(),cleanedUp:z.boolean().optional()});
+export type SoloBrokerageDetail=z.infer<typeof SoloBrokerageDetailSchema>;export type SoloBrokerageAction=z.infer<typeof SoloBrokerageActionSchema>;
+export const SoloCreditsSchema = z.object({ eliteAvailable:z.number(), eliteBalance:z.number(), eliteUsed:z.number(), eliteMonthlyCredits:z.number(), purchasedBalance:z.number(), purchasedUsed:z.number(), purchasedAvailable:z.number(), totalAvailable:z.number() });
+export const SoloPermissionsSchema = z.object({ connecttradeAiEnabled:z.boolean(), connecttradeAiRoles:z.array(z.string()), notifications:z.record(z.string(),z.boolean()) });
+export const SoloOverviewSchema = SoloEnvelopeSchema.extend({ identity:SoloIdentitySchema, summary:SoloSummarySchema, brokerage:SoloBrokerageSchema, subscription:z.object({ tier:z.string(), status:z.string(), currentPeriodStart:NullableString, currentPeriodEnd:NullableString, monthlyCredits:z.number(), creditsBalance:z.number(), creditsUsed:z.number(), reservedCredits:z.number(), lastGrantDate:NullableString }), credits:SoloCreditsSchema, permissions:SoloPermissionsSchema });
+export type SoloOverview = z.infer<typeof SoloOverviewSchema>;
+export const SoloHoldingSchema = z.object({ id:z.string(), symbol:z.string(), securityName:NullableString.or(z.string()), assetType:NullableString.or(z.string()), isCashEquivalent:z.boolean(), quantity:NullableNumber, price:NullableNumber, marketValue:NullableNumber, costBasis:NullableNumber, hasCostBasis:z.boolean(), unrealizedGainLoss:NullableNumber, unrealizedGainLossPct:NullableNumber, currency:z.string(), accountId:NullableString.or(z.string()), brokerageName:NullableString.or(z.string()), lastSynced:NullableString.or(z.string()) });
+export const SoloPortfolioSchema = SoloEnvelopeSchema.extend({ balances:z.array(z.object({ id:z.string(), accountId:NullableString.or(z.string()), accountName:NullableString, brokerageName:NullableString.or(z.string()), currency:z.string(), cash:NullableNumber, marketValue:NullableNumber, totalValue:NullableNumber, lastSynced:NullableString.or(z.string()) })), holdings:PagedSchema(SoloHoldingSchema), cash:z.object({ brokerCash:z.number(), cashHoldingsMV:z.number(), totalCash:z.number(), cashHoldings:z.array(SoloHoldingSchema) }), allocation:z.object({ byAssetType:z.array(z.object({assetType:z.string(),marketValue:z.number(),allocationPct:z.number()})),totalInvested:z.number() }), performance:z.object({portfolioValue:z.number(),totalCost:z.number(),totalGain:z.number(),totalGainPct:z.number(),unrealizedGainLoss:z.number()}) });
+export type SoloPortfolio = z.infer<typeof SoloPortfolioSchema>;
+export const SoloActivitySchema = SoloEnvelopeSchema.extend({ activity:PagedSchema(z.object({ id:z.string(), activityType:z.string(), rawType:NullableString.or(z.string()), symbol:NullableString.or(z.string()), securityName:NullableString.or(z.string()), description:NullableString.or(z.string()), assetType:NullableString.or(z.string()), side:NullableString.or(z.string()), amount:NullableNumber, quantity:NullableNumber, price:NullableNumber, fees:NullableNumber, tradeDate:NullableString.or(z.string()), settlementDate:NullableString.or(z.string()), currency:z.string(), status:NullableString, brokerageName:NullableString.or(z.string()), accountName:NullableString.or(z.string()), syncedAt:NullableString.or(z.string()) })), closedPositions:z.array(z.object({ positionKey:z.string(),symbol:z.string(),securityName:NullableString.or(z.string()),assetType:NullableString.or(z.string()),quantity:z.number(),costBasis:z.number(),proceeds:z.number(),totalGainLoss:z.number(),shortTermGainLoss:z.number(),longTermGainLoss:z.number(),returnPct:z.number(),openDate:NullableString.or(z.string()),closeDate:NullableString.or(z.string()),buyCount:z.number(),sellCount:z.number() })) });
+export type SoloActivity = z.infer<typeof SoloActivitySchema>;
+export const SoloOpportunitySchema=z.object({id:z.string(),title:z.string(),notes:NullableString,status:z.string(),createdByName:NullableString,createdAt:NullableString});
+export const SoloThesisSchema=z.object({id:z.string(),ticker:z.string(),companyName:NullableString,status:z.string(),summary:NullableString,strengths:z.array(z.unknown()),weaknesses:z.array(z.unknown()),opportunities:z.array(z.unknown()),threats:z.array(z.unknown()),riskFactors:z.array(z.unknown()),priceScenarios:z.record(z.string(),z.unknown()),targetPrice:NullableNumber,currentPrice:NullableNumber,timeHorizon:NullableString,convictionScores:z.record(z.string(),z.unknown()),avgConviction:NullableNumber,tags:z.array(z.string()),createdByName:NullableString,createdAt:NullableString});
+const OpportunitySchema=SoloOpportunitySchema; const ThesisSchema=SoloThesisSchema;
+export const SoloInvestSchema=SoloEnvelopeSchema.extend({opportunities:PagedSchema(OpportunitySchema),theses:PagedSchema(ThesisSchema)}); export type SoloInvest=z.infer<typeof SoloInvestSchema>;
+export const SoloReportsSchema=SoloEnvelopeSchema.extend({reports:PagedSchema(z.object({id:z.string(),reportId:z.string(),reportName:z.string(),reportingPeriod:NullableString.or(z.string()),reportingPeriodType:NullableString.or(z.string()),periodKey:NullableString.or(z.string()),generatedAt:NullableString.or(z.string()),generatedByName:NullableString.or(z.string()),reportVersion:z.number(),pdfFileUrl:NullableString.or(z.string()),summary:z.unknown(),archiveTrigger:NullableString.or(z.string()),ledgerSourceNote:NullableString.or(z.string())}))}); export type SoloReports=z.infer<typeof SoloReportsSchema>;
+const SoloConversationSchema=z.object({id:z.string(),title:z.string(),lastPreview:NullableString.or(z.string()),messageCount:z.number(),lastModel:NullableString.or(z.string()),createdAt:NullableString.or(z.string()),updatedAt:NullableString.or(z.string())});
+const SoloMessageSchema=z.object({role:z.string(),content:z.string()}).passthrough();
+// Detail reads do not include the list endpoint's balances and memory payload.
+// Accept the existing nested messages and the shared-storage top-level form.
+export const SoloConversationDetailSchema=SoloEnvelopeSchema.extend({
+  conversation:SoloConversationSchema.extend({messages:z.array(SoloMessageSchema).optional()}),
+  messages:z.array(SoloMessageSchema).optional(),
+}).superRefine((value,ctx)=>{
+  if(!value.messages&&!value.conversation.messages)ctx.addIssue({code:z.ZodIssueCode.custom,path:["messages"],message:"Conversation messages were not returned."});
+}).transform(value=>({...value,messages:value.messages??value.conversation.messages!}));
+const SoloAIBaseSchema=SoloEnvelopeSchema.extend({conversations:PagedSchema(SoloConversationSchema),conversation:SoloConversationSchema.nullable().optional(),messages:z.array(SoloMessageSchema).optional(),memory:z.array(z.object({id:z.string(),content:z.string(),category:z.string(),sourceType:NullableString.or(z.string()),source:NullableString.or(z.string()),createdByName:NullableString.or(z.string()),createdAt:NullableString.or(z.string())})),credits:SoloCreditsSchema,ledger:PagedSchema(z.object({id:z.string(),entryType:z.string(),creditSource:NullableString.or(z.string()),model:NullableString.or(z.string()),status:NullableString.or(z.string()),creditsUsed:z.number(),creditsAdded:z.number(),creditsRefunded:z.number(),balanceBefore:z.number(),balanceAfter:z.number(),inputTokens:z.number(),outputTokens:z.number(),totalTokens:z.number(),adminNotes:NullableString.or(z.string()),createdAt:NullableString.or(z.string())}))});
+export const CoachConfigurationSchema=z.object({
+ soloProfileId:z.string().min(1),
+ models:z.array(z.object({id:z.string().min(1),label:z.string(),creditCostPer1kTokens:z.number().finite().nonnegative(),maxOutputTokens:z.number().int().positive(),isDefault:z.boolean()})),
+ useDataAllowed:z.boolean(),
+});
+// Older servers can still load history; live sending requires public server configuration.
+export const SoloAISchema=SoloAIBaseSchema.extend({coach:CoachConfigurationSchema.optional()});
+export type SoloAI=z.infer<typeof SoloAISchema>;
+export const SoloBankStatementsSchema=SoloEnvelopeSchema.extend({statements:PagedSchema(z.object({id:z.string()}).passthrough())}); export type SoloBankStatements=z.infer<typeof SoloBankStatementsSchema>;
+export const SoloGeneratedReportSchema=SoloEnvelopeSchema.extend({report:z.object({reportId:z.string(),reportName:z.string(),title:z.string(),subtitle:z.string(),summary:z.array(z.object({label:z.string(),value:z.union([z.string(),z.number(),z.null()])}).passthrough()),tables:z.array(z.object({title:z.string(),columns:z.array(z.object({key:z.string(),label:z.string()}).passthrough()),rows:z.array(z.record(z.string(),z.unknown()))}).passthrough())}).passthrough(),period:z.object({year:z.number(),month:z.number().nullable().optional(),periodKey:z.string(),reportingPeriod:z.string(),periodType:z.string()}),archive:z.object({shouldArchiveImmediately:z.boolean(),version:z.number().nullable(),exportNote:z.string()}),brokerageSource:NullableString.or(z.string())}); export type SoloGeneratedReport=z.infer<typeof SoloGeneratedReportSchema>;
+export const SoloMutationResponseSchema=z.object({apiVersion:z.literal("v1").optional(),generatedAt:z.string().optional()}).passthrough(); export type SoloMutationResponse=z.infer<typeof SoloMutationResponseSchema>;
+
+export const SocialContentTypeSchema=z.enum(["market_brief","company_spotlight","investing_education","etf_spotlight","weekly_recap","weekend_learning","community_poll","wealth_shift","inside_coshares","ownership_playbook","community_conversation"]);
+export const SocialSourceSchema=z.object({title:z.string(),url:z.string().url().refine(value=>{try{const protocol=new URL(value).protocol;return protocol==="https:"||protocol==="http:";}catch{return false;}},"Source links must use HTTP or HTTPS")}).transform(value=>({...value,url:new URL(value.url).href}));
+export const SocialContentItemSchema=z.object({
+ id:z.string().min(1),contentType:SocialContentTypeSchema,categoryLabel:z.string(),title:z.string(),feedPreview:z.string(),fullContent:z.string(),
+ sources:z.array(SocialSourceSchema),pollOptions:z.array(z.string()),ticker:NullableString,topicKey:NullableString,publishedAt:z.string(),
+ generatedAt:NullableString,eligibleForShareCard:z.boolean(),
+});
+export const SocialSavedItemSchema=z.object({id:z.string().min(1),contentId:z.string().min(1),savedAt:z.string()});
+export const SocialReactionTypeSchema=z.enum(["insightful","interesting","moving_forward"]);
+export const SocialReactionSummarySchema=z.object({contentId:z.string().min(1),selected:SocialReactionTypeSchema.nullable(),counts:z.object({insightful:z.number().int().nonnegative(),interesting:z.number().int().nonnegative(),moving_forward:z.number().int().nonnegative()})});
+export type SocialContentItem=z.infer<typeof SocialContentItemSchema>;
+export type SocialSavedItem=z.infer<typeof SocialSavedItemSchema>;
+export type SocialReactionType=z.infer<typeof SocialReactionTypeSchema>;
+export type SocialReactionSummary=z.infer<typeof SocialReactionSummarySchema>;
+
+export type MobileFunctionEnvelope<T> = { data: T } | { error: { code: string; message: string } };

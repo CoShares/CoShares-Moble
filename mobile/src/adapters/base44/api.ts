@@ -1,0 +1,274 @@
+import { AppleTransactionSyncSchema, BillingStatusSchema, BootstrapResponseSchema, CircleDataSchema, CircleMutationSchema, CircleSharedPortfolioResponseSchema, ClubDataSchema, ClubMutationSchema, DashboardResponseSchema, EnvironmentRef, InteractionFeedSchema, InteractionMeetingsSchema, InteractionMutationSchema, InteractionTasksSchema, PlatformAccessResponseSchema, PortfolioDtoSchema, SocialContentItemSchema, SocialReactionSummarySchema, SocialSavedItemSchema, SocialSourceSchema, SoloActivitySchema, SoloAISchema, SoloBankStatementsSchema, SoloBrokerageActionSchema, SoloBrokerageDetailSchema, SoloInvestSchema, SoloMutationResponseSchema, SoloOverviewSchema, SoloPortfolioSchema, SoloReportsSchema } from "@contracts/v1";
+import * as base44Transport from "./transport";
+import type { CoSharesApi } from "../../services/ports";
+import { normalizeServiceError, ServiceError, unwrapResponse } from "../../services/errors";
+import { SoloConversationDetailSchema } from "@contracts/v1";
+import { coachRequestBody, normalizeCoachReply } from "./coach";
+import {normalizeCircleSharedPortfolio} from "../../features/circle/normalize-shared-portfolio";
+const {createAuthenticatedBase44Client}=base44Transport;
+
+async function invoke<T>(name: string, body: Record<string, unknown>, parse: (value: unknown) => T): Promise<T> {
+  try {
+    // The fallback keeps adapter-level test doubles and older embedders
+    // compatible while production uses the cancellable native transport.
+    let response: unknown;
+    const hasNativeTransport = Object.prototype.hasOwnProperty.call(base44Transport, "invokeBase44Function");
+    if (hasNativeTransport) {
+      response = await base44Transport.invokeBase44Function(name, body);
+    } else {
+      const client = await createAuthenticatedBase44Client();
+      try {
+        response = await client.functions.invoke(name, body);
+      } finally {
+        client.cleanup();
+      }
+    }
+    return parse(unwrapResponse(response));
+  } catch(error) {
+    throw normalizeServiceError(error);
+  }
+}
+async function soloEnvironmentId(){
+  const dashboard=await invoke("getDashboardMetrics",{},v=>DashboardResponseSchema.parse(v));
+  if(dashboard.soloProfileId)return dashboard.soloProfileId;
+  const bootstrap=await invoke("mobileBootstrap",{apiVersion:"v1"},v=>BootstrapResponseSchema.parse(v));
+  const id=bootstrap.environments.find(environment=>environment.environment==="solo")?.environmentId;
+  if(!id)throw new Error("Your Solo portfolio is unavailable. Please refresh and retry.");
+  return id;
+}
+function jsonArray(value:unknown):unknown[]{
+ if(Array.isArray(value))return value;
+ if(typeof value!=="string"||!value.trim())return [];
+ try{const parsed=JSON.parse(value);return Array.isArray(parsed)?parsed:[];}catch{return [];}
+}
+function socialContent(record:any){
+ const generatedAt=typeof record.generated_date==="string"?record.generated_date:null;
+ return SocialContentItemSchema.parse({
+  id:record.id,contentType:record.content_type,categoryLabel:record.category_label??"",title:record.title??"",feedPreview:record.feed_preview??"",fullContent:record.full_content??"",
+  sources:jsonArray(record.source_info_json).flatMap(item=>{const parsed=SocialSourceSchema.safeParse(item);return parsed.success?[parsed.data]:[];}),
+  pollOptions:jsonArray(record.poll_options_json).filter((item):item is string=>typeof item==="string"),ticker:record.ticker??null,topicKey:record.topic_key??null,
+  publishedAt:record.actual_publish_date??generatedAt??record.created_date,generatedAt,eligibleForShareCard:record.eligible_for_share_card===true,
+ });
+}
+function savedItem(record:any){return SocialSavedItemSchema.parse({id:record.id,contentId:record.content_id,savedAt:record.saved_at??record.created_date});}
+function array(value:unknown):any[]{if(Array.isArray(value))return value;if(value&&typeof value==="object"&&Array.isArray((value as any).items))return (value as any).items;return [];}
+function number(value:unknown):number|null{if(typeof value==="number"&&Number.isFinite(value))return value;if(typeof value==="string"&&value.trim()&&Number.isFinite(Number(value)))return Number(value);return null;}
+function memberRowKeys(row:any){return [row.userId,row.user_id,row.memberId,row.member_id,row.userEmail,row.user_email,typeof row.userName==="string"?`name:${row.userName.trim().toLowerCase()}`:null,typeof row.user_name==="string"?`name:${row.user_name.trim().toLowerCase()}`:null,typeof row.memberName==="string"?`name:${row.memberName.trim().toLowerCase()}`:null,typeof row.member_name==="string"?`name:${row.member_name.trim().toLowerCase()}`:null].filter((key):key is string=>typeof key==="string"&&key.length>0);}
+function latestOwnershipByMember(rows:any[]){
+ const byMember=new Map<string,any>();
+ for(const row of rows){
+  const keys=memberRowKeys(row);
+  for(const key of keys){
+   const current=byMember.get(key),currentDate=String(current?.snapshotDate??current?.snapshot_date??current?.lastUpdated??current?.last_updated??""),nextDate=String(row.snapshotDate??row.snapshot_date??row.lastUpdated??row.last_updated??"");
+   if(!current||nextDate>=currentDate)byMember.set(key,row);
+  }
+ }
+ return byMember;
+}
+function memberRow<T>(rows:Map<string,T>,member:any):T|undefined{for(const key of memberRowKeys(member)){if(rows.has(key))return rows.get(key);}return undefined;}
+export function normalizeClubData(value:unknown,environmentId:string,resource?:string){
+ const rawArray=Array.isArray(value)?value:null,root=(value&&typeof value==="object"&&!Array.isArray(value)?value:{}) as any,identity=root.club??root.identity??root.clubInfo??{},overview=root.overview??root.summary??{},access=root.access??root.membership??{};
+ const nestedPortfolio=root.portfolio??root.ledger??root.portfolioData??(resource==="portfolio"?root:undefined);
+ const portfolioCandidate=nestedPortfolio??((root.balances||root.portfolioBalances||root.holdings||root.portfolioHoldings||root.activity||root.transactions)?{balances:root.balances??root.portfolioBalances,holdings:root.holdings??root.portfolioHoldings,activity:root.activity??root.transactions,connection:root.connection??root.brokerage,privacyFiltered:root.privacyFiltered??root.privacy_filtered}:undefined);
+ const directPortfolio=PortfolioDtoSchema.safeParse(portfolioCandidate);
+ const holdings=array(portfolioCandidate?.holdings??portfolioCandidate?.portfolioHoldings??portfolioCandidate?.positions).map((item:any)=>({symbol:String(item.symbol??item.ticker??item.securitySymbol??"—"),name:item.name??item.securityName??item.security_name??undefined,assetType:item.assetType??item.asset_type??item.securityType??item.security_type??undefined,quantity:number(item.quantity??item.units),price:number(item.price??item.currentPrice??item.current_price),marketValue:number(item.marketValue??item.market_value??item.value),costBasis:number(item.costBasis??item.cost_basis??item.totalCostBasis),gainLoss:number(item.gainLoss??item.gain_loss??item.unrealizedGainLoss??item.unrealized_gain_loss),gainLossPct:number(item.gainLossPct??item.gain_loss_pct??item.unrealizedGainLossPct??item.unrealized_gain_loss_pct)}));
+ const allocationSource=portfolioCandidate?.allocation??portfolioCandidate?.portfolioAllocation??root.allocation;
+ const allocationRows=array(allocationSource?.byAssetType??allocationSource?.by_asset_type??allocationSource).map((item:any)=>({assetType:String(item.assetType??item.asset_type??item.category??"Other"),marketValue:number(item.marketValue??item.market_value??item.value)??0,allocationPct:number(item.allocationPct??item.allocation_pct??item.percentage??item.percent)??0}));
+ const performanceSource=portfolioCandidate?.performance??portfolioCandidate?.portfolioPerformance??root.performance??overview.performance??{};
+ const mappedPortfolio=!directPortfolio.success&&portfolioCandidate&&typeof portfolioCandidate==="object"?PortfolioDtoSchema.safeParse({environment:"club",environmentId,connection:{connected:Boolean(portfolioCandidate.connection?.connected??portfolioCandidate.brokerage?.connected??portfolioCandidate.connected??(portfolioCandidate.activeSource&&portfolioCandidate.activeSource!=="none")),provider:portfolioCandidate.connection?.provider??portfolioCandidate.brokerage?.provider??portfolioCandidate.provider??portfolioCandidate.activeSource??undefined,lastSyncedAt:portfolioCandidate.connection?.lastSyncedAt??portfolioCandidate.brokerage?.lastSynced??portfolioCandidate.lastSynced??portfolioCandidate.last_synced??undefined},balances:array(portfolioCandidate.balances??portfolioCandidate.portfolioBalances??portfolioCandidate.accountBalances).map((item:any)=>({currency:String(item.currency??"USD"),cash:number(item.cash??item.cash_balance??item.cashValue),marketValue:number(item.marketValue??item.market_value??item.investedValue),totalValue:number(item.totalValue??item.total_value??item.balance??item.value)})),holdings,activity:array(portfolioCandidate.activity??portfolioCandidate.activities??portfolioCandidate.transactions??portfolioCandidate.recentActivity).map((item:any,index)=>({id:String(item.id??item.transactionId??index),type:String(item.type??item.activityType??item.activity_type??"activity"),symbol:item.symbol??item.ticker??undefined,description:item.description??item.detail??item.memo??undefined,assetType:item.assetType??item.asset_type??undefined,amount:number(item.amount??item.total),quantity:number(item.quantity??item.units),price:number(item.price??item.tradePrice??item.trade_price),date:item.date??item.tradeDate??item.trade_date??item.createdAt??null,status:item.status??undefined})),allocation:allocationRows.length?{byAssetType:allocationRows,totalInvested:number(allocationSource?.totalInvested??allocationSource?.total_invested)??allocationRows.reduce((sum:any,item:any)=>sum+item.marketValue,0)}:undefined,performance:number(performanceSource.portfolioValue??performanceSource.portfolio_value??overview.totalValue??overview.portfolioValue??root.totalValue)!=null?{portfolioValue:number(performanceSource.portfolioValue??performanceSource.portfolio_value??overview.totalValue??overview.portfolioValue??root.totalValue)!,totalCost:number(performanceSource.totalCost??performanceSource.total_cost),totalGain:number(performanceSource.totalGain??performanceSource.total_gain??performanceSource.totalGainLoss),totalGainPct:number(performanceSource.totalGainPct??performanceSource.total_gain_pct??performanceSource.returnPct),unrealizedGainLoss:number(performanceSource.unrealizedGainLoss??performanceSource.unrealized_gain_loss??performanceSource.totalGain??performanceSource.total_gain)}:undefined,closedPositions:array(portfolioCandidate.closedPositions??portfolioCandidate.closed_positions).map((item:any)=>({positionKey:String(item.positionKey??item.position_key),symbol:String(item.symbol??"—"),securityName:item.securityName??item.security_name??null,assetType:item.assetType??item.asset_type??null,costBasis:number(item.costBasis??item.cost_basis)??0,proceeds:number(item.proceeds)??0,totalGainLoss:number(item.totalGainLoss??item.total_gain_loss)??0,returnPct:number(item.returnPct??item.return_pct)??0,closeDate:item.closeDate??item.close_date??null})),privacyFiltered:portfolioCandidate.privacyFiltered??portfolioCandidate.privacy_filtered??true}):null;
+ const portfolio=directPortfolio.success?directPortfolio:(mappedPortfolio??PortfolioDtoSchema.safeParse(null));
+ const proposals=array(root.governance?.proposals??root.proposals).map((item:any)=>{const deadline=item.deadline??item.votingDeadline??item.closesAt??item.closes_at??null,status=String(item.status??"active").toLowerCase(),hasVote=Boolean(item.myVote?.vote??item.userVote??item.user_vote),windowOpen=!deadline||new Date(deadline).getTime()>Date.now();return {id:String(item.id??item.proposalId??""),title:String(item.title??item.name??"Proposal"),description:item.description??item.summary??null,status,deadline,yesVotes:number(item.yesVotes??item.yes_votes??item.votesYes??item.votes_yes??item.voteCounts?.yes)??0,noVotes:number(item.noVotes??item.no_votes??item.votesNo??item.votes_no??item.voteCounts?.no)??0,abstainVotes:number(item.abstainVotes??item.abstain_votes??item.votesAbstain??item.votes_abstain??item.voteCounts?.abstain)??0,userVote:item.userVote??item.user_vote??item.myVote?.vote??null,canVote:Boolean(item.canVote??item.can_vote??item.actionState?.canVote??item.action_state?.can_vote??(!hasVote&&windowOpen&&["open","active","voting"].includes(status)))};}).filter((item:any)=>item.id);
+ const contributionSource=root.contributions??root;
+ const contributions=array(root.ledgerEntries??contributionSource.items??contributionSource.history??root.contributionHistory??root.manualContributions).map((item:any)=>({
+  id:String(item.id??item.entryId??item.entry_id??item.contributionId??""),userId:item.userId??item.user_id??item.memberId??item.member_id??item.contributorId??item.contributor_id??null,memberName:item.memberName??item.member_name??item.userName??item.user_name??item.contributorName??item.contributor_name??item.memberDisplayName??item.member_display_name??item.displayName??item.display_name,memberEmail:item.memberEmail??item.member_email??item.userEmail??item.user_email??item.email??null,
+  amount:number(item.amount??item.contributionAmount??item.contribution_amount)??0,status:String(item.status??"complete"),date:item.contributionDate??item.contribution_date??item.contributionForDate??item.contribution_for_date??item.forDate??item.for_date??item.targetDate??item.target_date??item.effectiveDate??item.effective_date??item.scheduledDate??item.scheduled_date??item.date??item.createdAt??item.created_date??null,weekKey:item.weekKey??item.week_key??null,
+  source:item.source??item.sourceType??item.source_type??item.paymentMethod??item.payment_method??null,notes:item.notes??item.memo??null,type:item.type??item.entryType??item.entry_type??item.contribution_type??"manual",
+  paymentStatus:item.paymentStatus??item.payment_status??item.stripePaymentStatus??item.stripe_payment_status??null,paymentReference:item.paymentReference??item.payment_reference??item.paymentIntentId??item.payment_intent_id??null,
+  memberVerified:typeof (item.memberVerified??item.member_verified)==="boolean"?(item.memberVerified??item.member_verified):null,clubVerified:typeof (item.clubVerified??item.club_verified)==="boolean"?(item.clubVerified??item.club_verified):null,
+  submittedAt:item.submittedAt??item.submitted_at??item.createdAt??item.created_date??null,approvedAt:item.approvedAt??item.approved_at??null,reviewedBy:item.reviewedBy??item.reviewed_by??null,
+ })).filter((item:any)=>item.id);
+ const mapWeek=(item:any)=>({id:String(item.id??item.weekKey??item.week_key??""),userId:String(item.userId??item.user_id??item.memberId??item.member_id??""),userName:String(item.userName??item.user_name??item.memberName??item.member_name??"Member"),weekKey:String(item.weekKey??item.week_key??""),weekStart:String(item.weekStart??item.week_start??""),weekEnd:String(item.weekEnd??item.week_end??""),totalAmount:number(item.totalAmount??item.total_amount)??0,status:String(item.status??"draft"),isHistorical:Boolean(item.isHistorical??item.is_historical),reviewedBy:String(item.reviewedBy??item.reviewed_by??""),reviewedAt:String(item.reviewedAt??item.reviewed_at??""),rejectionReason:String(item.rejectionReason??item.rejection_reason??""),catchUpAmount:number(item.catchUpAmount??item.catch_up_amount)});
+ const weekSubmissions=array(root.weekSubmissions??root.week_submissions??contributionSource.weekSubmissions).map(mapWeek).filter((item:any)=>item.id&&item.weekKey);
+ const pendingApprovals=array(root.pendingApprovals??root.pending_approvals??contributionSource.pendingApprovals).map(mapWeek).filter((item:any)=>item.id&&item.weekKey);
+ const catchUp=array(root.catchUp??root.catch_up??root.catchUpAmounts??root.catch_up_amounts??contributionSource.catchUp).map((item:any,index)=>({id:String(item.id??item.userId??item.user_id??index),userId:item.userId??item.user_id??item.memberId??item.member_id??null,userName:String(item.userName??item.user_name??item.memberName??item.member_name??"Member"),periodKey:String(item.periodKey??item.period_key??item.weekKey??item.week_key??""),amount:number(item.amount??item.catchUpAmount??item.catch_up_amount),status:String(item.status??"due"),asOfDate:item.asOfDate??item.as_of_date??null,notes:item.notes??null}));
+ const paymentSource=root.contributionPayment??root.contribution_payment??root.stripeContribution??root.stripe_contribution??contributionSource.payment??{};
+ const reports=array((resource==="reports"&&rawArray)||(root.reports?.items??root.reports)).map((item:any)=>({id:String(item.id??item.reportId??""),title:String(item.title??item.reportName??"Club report"),period:item.period??item.reportingPeriod??null,status:item.status,generatedAt:item.generatedAt??item.generated_at??null,summary:item.summary??null,url:item.url??item.pdfFileUrl??item.pdf_file_url??null})).filter((item:any)=>item.id);
+ const coach=resource==="ai"?{...root,...(root.ai??{}),...(root.coach??{})}:root.coach??root.ai??{};const more=root.more??root.management??{},capitalRows=array(root.capitalAccounts),memberSource=(resource==="members"&&rawArray)||(more.members??root.members??root.clubMembers??root.club_members)||(resource==="capital"?capitalRows:undefined),authoritativeBreakdown=array(root.contributionLedger?.member_breakdown??root.contributionLedger?.memberBreakdown??root.contribution_ledger?.member_breakdown),ownershipRows=[...array(root.ownership??root.ownershipSnapshots??root.ownership_snapshots??more.ownership),...authoritativeBreakdown],ownershipByMember=latestOwnershipByMember(ownershipRows),capitalByMember=latestOwnershipByMember(capitalRows.filter((item:any)=>String(item.entityType??item.entity_type).toLowerCase()==="member"));
+ const bankSource=root.bank??root.banking??root.bankAccounts??overview.bank??{},bankRows=array(bankSource.accounts??bankSource.items??bankSource),bankValue=number(overview.bankValue??overview.bankAccountValue??overview.bank_account_value??overview.totalBankBalance??overview.total_bank_balance??root.bankValue??root.bankAccountValue??root.bank_account_value??root.totalBalance??bankSource.totalValue??bankSource.total_value??bankSource.totalBalance??bankSource.total_balance)??(bankRows.length?bankRows.reduce((sum,item)=>sum+(number(item.balance??item.currentBalance??item.current_balance??item.totalValue??item.total_value)??0),0):null),portfolioValue=number(overview.portfolioValue??overview.portfolio_value??root.portfolioValue??root.portfolio_value??overview.totalValue??root.totalValue),clubTotalValue=number(overview.clubTotalValue??overview.club_total_value??overview.clubTotal??overview.totalClubValue??overview.total_club_value??root.clubTotalValue??root.club_total_value);
+ const members=array(memberSource).map((item:any)=>{
+  const email=item.email??item.userEmail??item.user_email??null,userId=item.userId??item.user_id??item.memberId??item.member_id??null,ownership=memberRow(ownershipByMember,item)??{},capital=memberRow(capitalByMember,item)??{},ownershipPercent=number(item.ownershipPercent??item.ownership_percentage??item.ownershipPct??item.ownership_pct??ownership.ownershipPercent??ownership.ownership_percentage??ownership.ownershipPct??ownership.ownership_pct);
+  return {id:String(item.id??item.memberId??item.member_id??userId??""),userId,name:String(item.name??item.displayName??item.display_name??item.memberName??item.member_name??item.userName??item.user_name??ownership.userName??ownership.user_name??capital.memberName??(typeof email==="string"?email.split("@")[0]:null)??"Club member"),role:String(item.role??item.roleInClub??item.role_in_club??"member"),ownershipPercent,contributionPercent:number(item.contributionPercent??item.contribution_percentage??item.contributionPct??item.contribution_pct??ownership.contributionPercent??ownership.contribution_percentage??ownership.contributionPct??ownership.ownershipPct??ownership.ownership_pct)??ownershipPercent,contributionTotal:number(item.contributionTotal??item.totalContributions??item.total_contributions??item.contributedAmount??item.contributed_amount??item.currentCapital??ownership.totalContributed??ownership.total_contributed??capital.currentCapital??capital.endingCapital),totalValue:number(item.totalValue??item.total_value??item.memberValue??item.member_value??item.currentValue??item.current_value??ownership.totalValue??ownership.total_value??ownership.memberValue??ownership.member_value??ownership.currentValue??ownership.current_value),email,status:item.status??item.membershipStatus??item.membership_status??null};
+ }).filter((item:any)=>item.id);
+ const checklist=root.checklist??(resource==="checklist"?root:{}),coachCredits=root.credits??coach.credits??{};
+ return ClubDataSchema.parse({apiVersion:root.apiVersion,generatedAt:root.generatedAt,club:{id:String(identity.id??identity.clubId??root.clubId??environmentId),name:String(identity.name??identity.displayName??root.clubName??root.name??"Club"),role:String(identity.role??identity.myRole??access.role??root.role??root.roleInClub??"member"),tier:identity.tier??access.tier,capabilities:array(identity.capabilities??access.capabilities).filter((item):item is string=>typeof item==="string"),memberCount:number(overview.memberCount??identity.memberCount??identity.activeMemberCount??root.memberCount)??undefined,description:identity.description??null,status:identity.status??null},overview:{totalValue:number(overview.totalValue??root.totalValue),portfolioValue,bankValue,clubTotalValue,contributionTotal:number(overview.contributionTotal??overview.myTotalContributed??root.myTotalContributed),clubContributionTotal:number(overview.clubTotalContributed??root.clubTotalContributed),ownershipPercent:number(overview.ownershipPercent??overview.myOwnershipPct??root.myOwnershipPct),memberValue:number(overview.memberValue??overview.myTotalValue??root.myTotalValue),recentActivity:array(overview.recentActivity??root.recentActivity).map((item:any,index)=>({id:String(item.id??index),title:String(item.title??item.symbol??item.type??"Activity"),detail:item.detail??item.description,value:item.value??null,date:item.date??item.createdAt??null})),onboarding:[]},brokerage:root.brokerage?{connected:Boolean(root.brokerage.connected),activeSource:root.brokerage.activeSource??null,brokerageName:root.brokerage.brokerageName??null,status:root.brokerage.status??null,lastSynced:root.brokerage.lastSynced??null,accountCount:number(root.brokerage.accountCount)??0}:undefined,portfolio:portfolio.success?portfolio.data:undefined,governance:{proposals},contributions:{
+  total:number(root.clubTotalContributed??contributionSource.total),myTotal:number(root.myTotalContributed??contributionSource.myTotal),ownershipPercent:number(root.myOwnershipPct??contributionSource.ownershipPercent),items:contributions,weekSubmissions,pendingApprovals,catchUp,
+  placeholders:array(root.placeholders??contributionSource.placeholders).map((item:any)=>({id:String(item.id),displayName:String(item.displayName??item.display_name??"Placeholder"),notes:String(item.notes??""),status:String(item.status??"active"),assignedUserId:item.assignedUserId??item.assigned_user_id??null,assignedUserName:item.assignedUserName??item.assigned_user_name??null})),
+  payment:{stripeEnabled:Boolean(paymentSource.stripeEnabled??paymentSource.stripe_enabled??paymentSource.enabled),memberVerified:Boolean(paymentSource.memberVerified??paymentSource.member_verified),clubVerified:Boolean(paymentSource.clubVerified??paymentSource.club_verified),checkoutUrl:paymentSource.checkoutUrl??paymentSource.checkout_url??paymentSource.url??null,unavailableReason:paymentSource.unavailableReason??paymentSource.unavailable_reason??null},settings:root.settings??contributionSource.settings??{}
+ },reports,coach:{available:resource==="ai",lockedReason:coach.lockedReason??coach.locked_reason??null,clubId:coach.clubId??root.coach?.clubId??environmentId,models:array(coach.models??root.coach?.models).map((item:any)=>({id:String(item.id),label:String(item.label??item.id),creditCostPer1kTokens:number(item.creditCostPer1kTokens??item.credit_cost_per_1k_tokens)??0,isDefault:Boolean(item.isDefault??item.is_default)})),useDataAllowed:Boolean(coach.useDataAllowed??root.coach?.useDataAllowed),allowMemberClubCredits:Boolean(coach.allowMemberClubCredits??root.coach?.allowMemberClubCredits),conversations:array(root.conversations??coach.conversations).map((item:any)=>({id:String(item.id),title:String(item.title??"Conversation"),preview:item.preview??item.lastPreview??null,updatedAt:item.updatedAt??item.updated_date??null})),conversation:(root.conversation??coach.conversation)?{id:String((root.conversation??coach.conversation).id),title:String((root.conversation??coach.conversation).title??"Club conversation")}:null,messages:array(root.messages??coach.messages??root.conversation?.messages).map((item:any,index)=>({id:String(item.id??index),role:["user","assistant","system"].includes(item.role)?item.role:"assistant",content:String(item.content??item.text??""),createdAt:item.createdAt??item.created_at??null})),memory:array(root.memory??coach.memory).map((item:any)=>({id:String(item.id),content:String(item.content??item.text??""),category:item.category??null,createdAt:item.createdAt??item.created_date??null})),credits:typeof coachCredits==="object"&&coachCredits?coachCredits:{}},checklist:{steps:array(checklist.steps).map((item:any)=>({key:String(item.key),title:String(item.title??"Checklist step"),description:String(item.description??""),icon:String(item.icon??""),completed:Boolean(item.completed)})),completedCount:number(checklist.completedCount)??0,totalCount:number(checklist.totalCount)??0,completedAt:checklist.completedAt??null},more:{members,documents:array(more.documents??root.documents).map((item:any)=>({id:String(item.id),title:String(item.title??item.name??"Document"),url:item.url??null,date:item.date??item.createdAt??null})),settings:more.settings??root.settings??{},adminActions:array(more.adminActions).filter((item):item is string=>typeof item==="string")}});
+}
+function reactionSummary(contentId:string,userId:string,records:any[]){const counts={insightful:0,interesting:0,moving_forward:0},mine=records.filter(record=>record.user_id===userId);for(const record of records){const type=record.reaction_type as keyof typeof counts;if(type in counts)counts[type]++;}const selected=mine.find(record=>record.reaction_type in counts)?.reaction_type??null;return SocialReactionSummarySchema.parse({contentId,selected,counts});}
+function clubRead(environmentId:string,resource:string,options:Record<string,unknown>={}){return invoke("mobileGetClubData", {environmentId,clubId:environmentId,club_id:environmentId,resource,section:resource,operation:resource,...options}, value=>value);}
+function contributionPage(raw:any){for(const key of ["ledgerEntries","contributions","manualContributions"]){const page=raw?.[key];if(page&&typeof page==="object"&&Array.isArray(page.items))return {key,page};}return null;}
+export function mergeClubContributionPages(first:any,pages:any[]){
+ const initial=contributionPage(first);if(!initial)return first;
+ const seen=new Set<string>(),items:any[]=[];
+ for(const raw of [first,...pages]){const candidate=contributionPage(raw);if(!candidate||candidate.key!==initial.key)continue;for(const item of candidate.page.items){const id=String(item?.id??item?.entryId??item?.entry_id??"");if(id&&seen.has(id))continue;if(id)seen.add(id);items.push(item);}}
+ return {...first,[initial.key]:{...initial.page,items,hasMore:false,nextCursor:null,next_cursor:null}};
+}
+async function clubData(environmentId:string,resource="overview",options:{conversationId?:string}={}){
+ const request={limit:200,...options,...(options.conversationId?{conversation_id:options.conversationId}:{})},first:any=await clubRead(environmentId,resource,request);
+ if(resource!=="contributions")return normalizeClubData(first,environmentId,resource);
+ const pages:any[]=[];let current=first;
+ for(let count=0;count<19;count++){
+  const candidate=contributionPage(current),cursor=candidate?.page?.nextCursor??candidate?.page?.next_cursor;
+  if(!candidate||!candidate.page.hasMore||!cursor)break;
+  current=await clubRead(environmentId,resource,{...request,cursor});pages.push(current);
+ }
+ return normalizeClubData(mergeClubContributionPages(first,pages),environmentId,resource);
+}
+function circlePage(raw:any,section:string){
+ const key=section==="portfolio"?"holdings":section==="transactions"?"transactions":null;
+ if(key&&raw?.[key]?.items)return {key,page:raw[key]};
+ if(["ideas","activity","reports"].includes(section)&&Array.isArray(raw?.[section]))return {key:section,page:{items:raw[section],hasMore:raw.hasMore,nextCursor:raw.nextCursor,total:raw.total}};
+ return null;
+}
+async function circleData(environmentId:string,section="overview",options:{cursor?:string;limit?:number;conversationId?:string}={}){
+ const request={limit:options.limit??200,...(options.cursor?{cursor:options.cursor}:{}),...(options.conversationId?{conversationId:options.conversationId,conversation_id:options.conversationId}:{})};
+ const first:any=await invoke("mobileGetCircleData",{circle_id:environmentId,section,...request},value=>value);
+ const initial=circlePage(first,section);if(!initial){const normalized={...first,section:first?.section??section};return section==="shared_portfolio"?CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio(first)):CircleDataSchema.parse(normalized);}
+ const items=[...initial.page.items];let current=first;
+ for(let count=0;count<19;count++){
+  const candidate=circlePage(current,section),cursor=candidate?.page?.nextCursor;
+  if(!candidate?.page?.hasMore||!cursor)break;
+  current=await invoke("mobileGetCircleData",{circle_id:environmentId,section,...request,cursor},value=>value);
+  const next=circlePage(current,section);if(!next)break;
+  const seen=new Set(items.map((item:any)=>String(item?.id??"")));for(const item of next.page.items)if(!seen.has(String(item?.id??"")))items.push(item);
+ }
+ const merged=initial.key==="holdings"||initial.key==="transactions"?{...first,[initial.key]:{...initial.page,items,total:items.length,hasMore:false,nextCursor:null}}:{...first,[initial.key]:items,total:items.length,hasMore:false,nextCursor:null};
+ return CircleDataSchema.parse(merged);
+}
+function interactionFunction(ref:EnvironmentRef){if(ref.environment!=="circle"&&ref.environment!=="club")throw new Error("Interactions are only available in Circle and Club environments.");return ref.environment==="circle"?{read:"mobileGetCircleData",manage:"mobileManageCircle",id:"circle_id"}:{read:"mobileGetClubData",manage:"mobileManageClub",id:"club_id"};}
+function interactionRead<T>(ref:EnvironmentRef,section:"feed"|"tasks"|"meetings",extra:Record<string,unknown>,parse:(value:unknown)=>T){const fn=interactionFunction(ref);return invoke(fn.read,{[fn.id]:ref.environmentId,section,...extra},parse);}
+function brokerageAction(value:any){return SoloBrokerageActionSchema.parse({...value,success:value?.success??!value?.error,redirectUrl:value?.redirectUrl??value?.redirect_url??null,lastSynced:value?.lastSynced??value?.last_synced??null,error:value?.error??null,message:value?.message??null});}
+async function socialClient<T>(operation:(client:Awaited<ReturnType<typeof createAuthenticatedBase44Client>>) => Promise<T>):Promise<T>{
+ let client:Awaited<ReturnType<typeof createAuthenticatedBase44Client>>|undefined;
+ try{client=await createAuthenticatedBase44Client();return await operation(client);}catch(error){throw normalizeServiceError(error);}finally{client?.cleanup();}
+}
+async function uploadInteractionPhoto(file:{uri:string;name:string;type:string}){
+ const [{loadAccessToken},{base44Configuration}]=await Promise.all([import("./auth"),import("./client")]);
+ const token=await loadAccessToken();
+ if(!token)throw new Error("AUTHENTICATION_REQUIRED");
+ const {appId,serverUrl}=base44Configuration();
+ const form=new FormData();
+ form.append("file",{uri:file.uri,name:file.name,type:file.type} as unknown as Blob);
+ try{
+  const response=await fetch(`${serverUrl??"https://base44.app"}/api/apps/${appId}/integration-endpoints/Core/UploadPrivateFile`,{method:"POST",headers:{Authorization:`Bearer ${token}`,Accept:"application/json","X-App-Id":appId},body:form});
+  const value=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(typeof value?.message==="string"?value.message:"The photo could not be uploaded.");
+  const file_uri=String(value?.file_uri??value?.data?.file_uri??"");
+  if(!file_uri)throw new Error("Base44 did not return a private photo reference.");
+  return {file_uri,name:file.name};
+ }catch(error){throw normalizeServiceError(error);}
+}
+export const base44Api: CoSharesApi = {
+  bootstrap: () => invoke("mobileBootstrap", { apiVersion: "v1" }, v => BootstrapResponseSchema.parse(v)),
+  dashboard: () => invoke("getDashboardMetrics", {}, v => DashboardResponseSchema.parse(v)),
+  platformAccess: () => invoke("rbacService", { action: "check_permission", permission: "platform_admin" }, v => PlatformAccessResponseSchema.parse(v)),
+  billingStatus: () => invoke("mobileGetBilling", {apiVersion:"v1"}, v => BillingStatusSchema.parse(v)),
+  verifyAppleTransaction: input => invoke("mobileManageBilling", {apiVersion:"v1",action:"verifyAppleTransaction",transaction:input}, v => AppleTransactionSyncSchema.parse(v)),
+  portfolio: (ref: EnvironmentRef) => invoke("mobileEnvironmentRead", { apiVersion: "v1", operation: "portfolio", ref }, v => PortfolioDtoSchema.parse(v)),
+  clubData,
+  manageClub: (environmentId:string,body) => invoke("mobileManageClub", {environmentId,clubId:environmentId,club_id:environmentId,...body}, v => ClubMutationSchema.parse(v)),
+  circleData,
+  manageCircle: (environmentId:string,body) => invoke("mobileManageCircle", {circle_id:environmentId,...body}, v => CircleMutationSchema.parse(v)),
+  interactionFeed: (ref,channel) => interactionRead(ref,"feed",{channel},v=>InteractionFeedSchema.parse(v)),
+  interactionTasks: ref => interactionRead(ref,"tasks",{},v=>InteractionTasksSchema.parse(v)),
+  interactionMeetings: ref => interactionRead(ref,"meetings",{},v=>InteractionMeetingsSchema.parse(v)),
+  manageInteraction: (ref,body) => {const fn=interactionFunction(ref);return invoke(fn.manage,{[fn.id]:ref.environmentId,...body},v=>InteractionMutationSchema.parse(v));},
+  uploadInteractionPhoto,
+  startClubBrokerage: (environmentId:string,brokerageId:string) => invoke("brokerageConnect", {club_id:environmentId,broker_id:brokerageId,redirect_url:"coshares://flow/callback"}, brokerageAction),
+  syncClubBrokerage: async (environmentId:string) => {
+    const raw=await clubRead(environmentId,"overview",{limit:1}) as any;
+    const source=String(raw?.brokerage?.activeSource??"").toLowerCase();
+    const route=source==="snaptrade"?"snaptradeSyncPortfolio":source==="connecttrade"?"connecttradeSync":null;
+    if(!route)throw new Error("Connect a Club brokerage before syncing.");
+    return invoke(route,{club_id:environmentId},brokerageAction);
+  },
+  soloOverview: () => invoke("mobileGetSoloOverview", {}, v => SoloOverviewSchema.parse(v)),
+  soloPortfolio: (body:Record<string,unknown>={}) => invoke("mobileGetSoloPortfolio", body, v => SoloPortfolioSchema.parse(v)),
+  soloBrokerage: () => invoke("mobileGetSoloBrokerage", {}, v => SoloBrokerageDetailSchema.parse(v)),
+  startSoloBrokerage: (brokerageId:string) => invoke("mobileStartSoloBrokerage", {brokerageId,returnUrl:"coshares://flow/callback"}, v => SoloBrokerageActionSchema.parse(v)),
+  // Discover the providers from shared connection state, then invoke the same
+  // provider sync functions used by web. Native performs no provider work.
+  syncSoloBrokerage: async () => {
+    const [detail,club_id]=await Promise.all([invoke("mobileGetSoloBrokerage",{},v=>SoloBrokerageDetailSchema.parse(v)),soloEnvironmentId()]);
+    const providers=new Set(detail.brokerages.map(item=>item.provider?.toLowerCase()).filter((value):value is string=>!!value));
+    if(!providers.size&&detail.eligibility.activeSource)providers.add(detail.eligibility.activeSource.toLowerCase());
+    const routes=[...(providers.has("snaptrade")?["snaptradeSyncPortfolio"]:[]),...(providers.has("connecttrade")?["connecttradeSync"]:[])];
+    if(!routes.length)throw new Error("No connected brokerage is available to sync.");
+    const results=await Promise.all(routes.map(name=>invoke(name,{club_id},v=>SoloBrokerageActionSchema.parse(v))));
+    const failed=results.find(result=>!result.success);
+    if(failed)return failed;
+    return {success:true,status:"completed",message:"Brokerage sync completed successfully.",lastSynced:results.map(result=>result.lastSynced).filter((value):value is string=>!!value).sort().at(-1)||null};
+  },
+  updateSoloBrokerageAccounts: (brokerageId:string,accountIds:string[]) => invoke("mobileUpdateSoloBrokerageAccounts", {brokerageId,accountIds}, v => SoloBrokerageActionSchema.parse(v)),
+  manageSoloBrokerage: (brokerageId:string,action:"reconnect"|"disconnect") => invoke("mobileManageSoloBrokerage", {brokerageId,action}, v => SoloBrokerageActionSchema.parse(v)),
+  soloActivity: (body:Record<string,unknown>={}) => invoke("mobileGetSoloActivity", body, v => SoloActivitySchema.parse(v)),
+  soloInvest: (body:Record<string,unknown>={}) => invoke("mobileGetSoloInvest", body, v => SoloInvestSchema.parse(v)),
+  soloReports: (body:Record<string,unknown>={}) => invoke("mobileGetSoloReports", body, v => SoloReportsSchema.parse(v)),
+  soloAI: (body:Record<string,unknown>={}) => invoke("mobileGetSoloAI", body, v => SoloAISchema.parse(v)),
+  soloConversation: (conversationId:string) => invoke("mobileGetSoloAI", {conversationId}, v => SoloConversationDetailSchema.parse(v)),
+  runSoloCoach: input => invoke("aiCoachRun", coachRequestBody(input), normalizeCoachReply),
+  createSoloConversation: (soloProfileId:string,title:string) => invoke("mobileManageAIConversation", {action:"create",soloProfileId,title}, v => SoloConversationDetailSchema.parse(v)),
+  appendSoloMessage: (soloProfileId:string,conversationId:string,content:string) => invoke("mobileManageAIConversation", {action:"addMessage",soloProfileId,conversationId,message:{role:"user",content}}, v => SoloConversationDetailSchema.parse(v)),
+  soloBankStatements: (body:Record<string,unknown>={}) => invoke("mobileGetSoloBankStatements", body, v => SoloBankStatementsSchema.parse(v)),
+  soloReportLedger:()=>socialClient(async client=>{
+    const solo_profile_id=await soloEnvironmentId();
+    const [activities,holdings,balances,documents,settings,snapshots]=await Promise.all([
+      client.entities.PortfolioActivity.filter({club_id:solo_profile_id},"-trade_date",5000),
+      client.entities.PortfolioHolding.filter({club_id:solo_profile_id},"-snapshot_date",5000),
+      client.entities.PortfolioBalance.filter({club_id:solo_profile_id},"-snapshot_date",5000),
+      client.entities.ClubDocument.filter({club_id:solo_profile_id},"-created_date",500).catch(()=>[]),
+      client.entities.ClubSettings.filter({club_id:solo_profile_id},"-created_date",10).catch(()=>[]),
+      client.entities.PortfolioSnapshot.filter({owner_ref:solo_profile_id},"-snapshot_date",5000).catch(()=>[]),
+    ]);
+    const sourceMap:Record<string,string>={snaptrade:"snaptrade_sync",statement_upload:"statement_upload",connecttrade:"connecttrade_sync"};
+    const activeSource=sourceMap[String(settings[0]?.active_brokerage_source??"")];
+    const active=<T extends Record<string,unknown>>(rows:T[])=>activeSource?rows.filter(row=>row.data_source===activeSource):rows;
+    return {snapshots:active(snapshots),activities:active(activities),holdings:active(holdings),balances:active(balances),documents};
+  }),
+  updateSoloProfile: (body:Record<string,unknown>) => invoke("mobileUpdateSoloProfile", body, v => SoloMutationResponseSchema.parse(v)),
+  saveSoloOpportunity: (body:Record<string,unknown>) => invoke("mobileSaveSoloOpportunity", body, v => SoloMutationResponseSchema.parse(v)),
+  saveSoloThesis: (body:Record<string,unknown>) => invoke("mobileSaveSoloThesis", body, v => SoloMutationResponseSchema.parse(v)),
+  archiveSoloOpportunity: (soloProfileId:string,opportunityId:string) => invoke("mobileSaveSoloOpportunity", {soloProfileId,opportunityId,action:"delete"}, v => SoloMutationResponseSchema.parse(v)),
+  addSoloMemory: (soloProfileId:string,content:string,category:string) => invoke("mobileManageAIMemory", {soloProfileId,content,category,action:"add"}, v => SoloMutationResponseSchema.parse(v)),
+  updateSoloPermissions: (body:Record<string,unknown>) => invoke("mobileUpdateSoloPermissions", body, v => SoloMutationResponseSchema.parse(v)),
+  listPublishedSocialContent:()=>socialClient(async client=>{
+    const records=await client.entities.SocialContentItem.filter({status:"published"},"-actual_publish_date",50);
+    return records.map(socialContent).sort((a,b)=>new Date(b.publishedAt).getTime()-new Date(a.publishedAt).getTime());
+  }),
+  getPublishedSocialContent:(id:string)=>socialClient(async client=>{
+    const record=await client.entities.SocialContentItem.get(id);
+    if(record?.status!=="published")throw new ServiceError("not_found","This article is no longer available.");
+    return socialContent(record);
+  }),
+  listSavedSocialContent:()=>socialClient(async client=>{
+    const user=await client.auth.me();
+    const records=await client.entities.SocialSavedItem.filter({user_id:user.id},"-saved_at",500);
+    return records.map(savedItem);
+  }),
+  saveSocialContent:(contentId:string)=>socialClient(async client=>{
+    const user=await client.auth.me();
+    const existing=await client.entities.SocialSavedItem.filter({user_id:user.id,content_id:contentId},"-saved_at",50);
+    if(existing.length)return savedItem(existing[0]);
+    return savedItem(await client.entities.SocialSavedItem.create({user_id:user.id,content_id:contentId,saved_at:new Date().toISOString()}));
+  }),
+  unsaveSocialContent:(contentId:string)=>socialClient(async client=>{
+    const user=await client.auth.me();
+    const existing=await client.entities.SocialSavedItem.filter({user_id:user.id,content_id:contentId},"-saved_at",50);
+    await Promise.all(existing.map(record=>client.entities.SocialSavedItem.delete(record.id)));
+    return SocialSavedItemSchema.parse({id:`deleted-${contentId}`,contentId,savedAt:new Date().toISOString()});
+  }),
+  socialReactions:(contentId:string)=>socialClient(async client=>{const user=await client.auth.me();const records=await client.entities.SocialContentReaction.filter({content_id:contentId},"-reacted_at",500);return reactionSummary(contentId,user.id,records);}),
+  setSocialReaction:(contentId,reaction)=>socialClient(async client=>{const user=await client.auth.me();const current=await client.entities.SocialContentReaction.filter({content_id:contentId},"-reacted_at",500);const mine=current.filter(record=>record.user_id===user.id);await Promise.all(mine.map(record=>client.entities.SocialContentReaction.delete(record.id)));if(reaction)await client.entities.SocialContentReaction.create({content_id:contentId,user_id:user.id,reaction_type:reaction,reacted_at:new Date().toISOString()});const updated=await client.entities.SocialContentReaction.filter({content_id:contentId},"-reacted_at",500);return reactionSummary(contentId,user.id,updated);}),
+};
