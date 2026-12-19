@@ -16,31 +16,107 @@ export function circleComparisonMode(value:unknown):CircleComparisonMode{
  return typeof value==="string"&&value.trim().toLowerCase()==="group"?"group":"benchmark";
 }
 
-export function performanceAuthorized(row:CircleComparisonRow){
+// Admin comparison setting (Derrick, Dec 19, 2026): the Circle admin picks
+// Benchmark or Group for the whole Circle. The server field is
+// circle.comparison_mode; comparison_enabled=false (or a mode of
+// "off"/"disabled") means the admin turned comparison off. Anything
+// missing or unknown defaults to Benchmark, enabled.
+export function circleComparisonSetting(circle:{comparison_mode?:unknown;comparison_enabled?:unknown;admin_comparison_allowed?:unknown}|undefined|null):{mode:CircleComparisonMode;enabled:boolean}{
+ const raw=typeof circle?.comparison_mode==="string"?circle.comparison_mode.trim().toLowerCase():"";
+ const disabled=raw==="off"||raw==="disabled"||circle?.comparison_enabled===false||circle?.admin_comparison_allowed===false;
+ return {mode:circleComparisonMode(raw),enabled:!disabled};
+}
+
+// A member counts only when they share performance: a finite Performance
+// (%) plus the sharing switch on, with no explicit privacy denial. The
+// viewer gets no exception — a member who has not shared is absent from
+// the average and the ranking, never counted as zero. The shared-portfolio
+// response is already the server's authorized projection, so a legacy row
+// carrying show_performance without the newer metadata still counts.
+export function sharingPerformance(row:CircleComparisonRow){
  if(row.gain_loss_pct==null||!Number.isFinite(row.gain_loss_pct))return false;
- // The shared-portfolio response is already the server's authorized
- // projection. New ledger responses carry the explicit six-category flags;
- // older authorized projections carry only show_performance. Honor explicit
- // denials, but do not discard a server-returned authorized percentage merely
- // because a newly added metadata field is absent.
- if(row.is_viewer===true)return true;
- return row.privacy_authorized!==false&&row.member_privacy_authorized!==false&&row.privacy_categories?.performance!==false&&row.show_performance===true;
+ return row.show_performance===true&&row.privacy_authorized!==false&&row.member_privacy_authorized!==false&&row.privacy_categories?.performance!==false;
+}
+
+export function performanceAuthorized(row:CircleComparisonRow){
+ return sharingPerformance(row);
 }
 
 export function groupComparisonAuthorized(row:CircleComparisonRow){
- return row.admin_comparison_allowed!==false&&performanceAuthorized(row);
+ return row.admin_comparison_allowed!==false&&sharingPerformance(row);
 }
 
+function sharingRows<T extends CircleComparisonRow>(rows:T[]):T[]{
+ const seen=new Set<string>(),result:T[]=[];
+ for(const row of rows){
+  if(!sharingPerformance(row)||seen.has(row.member_id))continue;
+  seen.add(row.member_id);result.push(row);
+ }
+ return result;
+}
+
+// Benchmark = simple average of Performance (%) across members who share
+// performance. Nobody else is included or exposed.
 export function circleAverageReturn(rows:CircleComparisonRow[]){
- const authorized=rows.filter(performanceAuthorized).map(row=>row.gain_loss_pct as number);
- return {returnPct:authorized.length?authorized.reduce((sum,value)=>sum+value,0)/authorized.length:null,memberCount:authorized.length};
+ const sharing=sharingRows(rows);
+ return {returnPct:sharing.length?sharing.reduce((sum,row)=>sum+(row.gain_loss_pct as number),0)/sharing.length:null,memberCount:sharing.length};
+}
+
+export type RankedComparisonRow<T extends CircleComparisonRow>=T&{rank:number};
+
+// Group ranking: sharing members only, highest Performance (%) first.
+// Ties share a rank (1, 2, 2, 4). Non-sharing members are absent.
+export function rankedComparisonRows<T extends CircleComparisonRow>(rows:T[]):RankedComparisonRow<T>[]{
+ const sorted=sharingRows(rows.filter(row=>row.admin_comparison_allowed!==false)).sort((a,b)=>(b.gain_loss_pct as number)-(a.gain_loss_pct as number)||a.member_name.localeCompare(b.member_name));
+ let rank=0,previous:number|null=null;
+ return sorted.map((row,index)=>{
+  if(previous==null||row.gain_loss_pct!==previous){rank=index+1;previous=row.gain_loss_pct;}
+  return {...row,rank};
+ });
+}
+
+export function isViewerRow(row:CircleComparisonRow,viewerId:string|undefined){
+ return row.is_viewer===true||Boolean(viewerId&&row.member_id===viewerId);
+}
+
+export type CircleComparisonSummary<T extends CircleComparisonRow>={
+ mode:CircleComparisonMode;
+ enabled:boolean;
+ averagePct:number|null;
+ sharingCount:number;
+ ownPct:number|null;
+ ownSharing:boolean;
+ differencePp:number|null;
+ rank:number|null;
+ viewerMemberId:string|null;
+ ranked:RankedComparisonRow<T>[];
+ state:"ready"|"disabled"|"no_sharing_members"|"viewer_not_sharing";
+};
+
+// One summary drives both member views. Benchmark exposes only the
+// viewer's own performance against the average; Group adds the ranked
+// sharing list and the viewer's rank. Contributions never enter here.
+export function circleComparisonSummary<T extends CircleComparisonRow>(rows:T[],setting:{mode:CircleComparisonMode;enabled:boolean},viewerId:string|undefined):CircleComparisonSummary<T>{
+ const average=circleAverageReturn(rows),ranked=rankedComparisonRows(rows);
+ const own=rows.find(row=>isViewerRow(row,viewerId));
+ const ownPct=own&&own.gain_loss_pct!=null&&Number.isFinite(own.gain_loss_pct)?own.gain_loss_pct:null;
+ const ownSharing=Boolean(own&&sharingPerformance(own));
+ const viewerRanked=ranked.find(row=>isViewerRow(row,viewerId));
+ const state=!setting.enabled?"disabled":average.memberCount===0?"no_sharing_members":!ownSharing?"viewer_not_sharing":"ready";
+ return {mode:setting.mode,enabled:setting.enabled,averagePct:average.returnPct,sharingCount:average.memberCount,ownPct,ownSharing,differencePp:ownPct!=null&&average.returnPct!=null?ownPct-average.returnPct:null,rank:viewerRanked?.rank??null,viewerMemberId:viewerRanked?.member_id??null,ranked,state};
 }
 
 export function circleComparisonPreferenceKey(userId:string,circleId:string){
  return `coshares.circle.${userId}.${circleId}.comparisonMode`;
 }
 
+// Admin-only local fallback, used only until the server confirms the
+// admin's mode for the whole Circle. Members never read this key.
+export function circleComparisonAdminFallbackKey(circleId:string){
+ return `coshares.circle.${circleId}.comparisonModeAdminFallback`;
+}
+
 export function circleComparisonRows<T extends CircleComparisonRow>(rows:T[],mode:CircleComparisonMode,viewerId:string|undefined):T[]{
- if(mode==="group")return rows.filter(groupComparisonAuthorized);
- return rows.filter(row=>(row.is_viewer===true||Boolean(viewerId&&row.member_id===viewerId))&&row.gain_loss_pct!=null).slice(0,1);
+ if(mode==="group")return rankedComparisonRows(rows);
+ return rows.filter(row=>isViewerRow(row,viewerId)&&row.gain_loss_pct!=null).slice(0,1);
 }

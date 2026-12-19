@@ -14,6 +14,8 @@ export interface CoSharesApi {
  platformAccess():Promise<M["platformAccess"]>;
  billingStatus():Promise<M["billingStatus"]>;
  verifyAppleTransaction(input:AppleTransactionInput):Promise<M["appleTransactionSync"]>;
+ accountDeletionStatus():Promise<M["accountDeletionStatus"]>;
+ manageAccountDeletion(input:{action:"nominate"|"verifyIdentity"|"confirmDeletion"|"cancelDeletion";groupId?:string;nomineeUserId?:string;confirmation?:string}):Promise<M["accountDeletionAction"]>;
  portfolio(ref:EnvironmentRef):Promise<M["portfolio"]>;
  clubData(environmentId:string,resource?:string,options?:{conversationId?:string}):Promise<M["clubData"]>;
  manageClub(environmentId:string,input:{action:string;[key:string]:unknown}):Promise<M["clubMutation"]>;
@@ -24,6 +26,7 @@ export interface CoSharesApi {
  interactionMeetings(ref:EnvironmentRef):Promise<M["interactionMeetings"]>;
  manageInteraction(ref:EnvironmentRef,input:{action:string;[key:string]:unknown}):Promise<M["interactionMutation"]>;
  uploadInteractionPhoto(file:{uri:string;name:string;type:string}):Promise<{file_uri:string;name:string}>;
+ resolveInteractionPhoto(fileUri:string):Promise<string>;
  startClubBrokerage(environmentId:string,brokerageId:string):Promise<M["soloBrokerageAction"]>;
  syncClubBrokerage(environmentId:string):Promise<M["soloBrokerageAction"]>;
  soloOverview():Promise<M["soloOverview"]>;

@@ -22,6 +22,8 @@ export type CoSharesModels={
  platformAccess:z.output<typeof contracts.PlatformAccessResponseSchema>;
  billingStatus:z.output<typeof contracts.BillingStatusSchema>;
  appleTransactionSync:z.output<typeof contracts.AppleTransactionSyncSchema>;
+ accountDeletionStatus:z.output<typeof contracts.AccountDeletionStatusSchema>;
+ accountDeletionAction:z.output<typeof contracts.AccountDeletionActionSchema>;
  portfolio:z.output<typeof contracts.PortfolioDtoSchema>;
  clubData:z.output<typeof contracts.ClubDataSchema>;
  clubMutation:z.output<typeof contracts.ClubMutationSchema>;

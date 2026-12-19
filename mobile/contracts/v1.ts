@@ -42,6 +42,26 @@ export const BillingStatusSchema=z.object({
 export type BillingStatus=z.infer<typeof BillingStatusSchema>;
 export const AppleTransactionSyncSchema=z.object({verified:z.boolean(),entitlementSynchronized:z.boolean(),duplicate:z.boolean().default(false),message:z.string().optional(),subscription:BillingStatusSchema.shape.subscription.optional()}).passthrough();
 export type AppleTransactionSync=z.infer<typeof AppleTransactionSyncSchema>;
+// Account deletion shares the web Platform Ops Deletions workflow. The mobile
+// function is a thin authenticated wrapper over that one server workflow:
+// eligibility/blockers first, nominee transfer for sole admins, identity
+// verification, then the server revokes access and marks the Solo Ledger
+// Deleted. Mobile never simulates deletion locally.
+export const AccountDeletionGroupSchema=z.object({environment:z.enum(["club","circle","community","organization"]),id:z.string(),name:z.string().default(""),role:z.string().default("member"),soleAdmin:z.boolean().default(false),memberCount:z.number().int().nonnegative().default(0),nominees:z.array(z.object({userId:z.string(),name:z.string().default("Member"),email:z.string().default("")}).passthrough()).default([])}).passthrough();
+export const AccountDeletionStatusSchema=z.object({
+ apiVersion:z.literal("v1").optional(),generatedAt:z.string().optional(),
+ supported:z.boolean().default(false),
+ state:z.enum(["eligible","blocked","awaiting_nominee","awaiting_identity","processing","deleted","unavailable"]).default("unavailable"),
+ blockers:z.array(z.object({code:z.string(),message:z.string(),environment:z.string().optional(),groupId:z.string().optional(),groupName:z.string().optional()}).passthrough()).default([]),
+ groups:z.array(AccountDeletionGroupSchema).default([]),
+ holds:z.array(z.object({code:z.string(),message:z.string()}).passthrough()).default([]),
+ identityVerification:z.object({required:z.boolean().default(true),method:z.string().default("reauthentication"),verified:z.boolean().default(false)}).passthrough().default({required:true,method:"reauthentication",verified:false}),
+ nominee:z.object({groupId:z.string().optional(),userId:z.string().optional(),status:z.enum(["none","invited","accepted","declined"]).default("none")}).passthrough().optional(),
+ message:z.string().optional(),unavailableReason:z.string().nullable().optional(),
+}).passthrough();
+export type AccountDeletionStatus=z.infer<typeof AccountDeletionStatusSchema>;
+export const AccountDeletionActionSchema=z.object({apiVersion:z.literal("v1").optional(),action:z.string(),ok:z.boolean().default(false),state:AccountDeletionStatusSchema.shape.state.optional(),message:z.string().optional(),error:z.object({code:z.string(),message:z.string()}).optional(),status:AccountDeletionStatusSchema.optional()}).passthrough();
+export type AccountDeletionAction=z.infer<typeof AccountDeletionActionSchema>;
 
 const httpUrlOrNull=(value:unknown)=>{if(typeof value!=="string"||!value.trim())return null;try{const url=new URL(value.trim());return url.protocol==="https:"||url.protocol==="http:"?url.href:null;}catch{return null;}};
 const textOrNull=(value:unknown)=>typeof value==="string"&&value.trim()?value.trim():null;
@@ -124,7 +144,7 @@ export type ClubData=z.infer<typeof ClubDataSchema>;export type ClubMutation=z.i
 
 const CircleString=z.string().nullable().optional();
 const CirclePage=<T extends z.ZodTypeAny>(item:T)=>z.object({items:z.array(item).default([]),total:z.number().int().nonnegative().default(0),hasMore:z.boolean().default(false),nextCursor:CircleString}).passthrough();
-export const CircleIdentitySchema=z.object({id:z.string(),display_name:z.string(),description:z.string().default(""),image_url:z.string().default(""),tier:z.string().default("free"),status:z.string().default("active"),membership_mode:z.string().default("invite_only"),comparison_mode:z.enum(["benchmark","group"]).default("benchmark"),member_limit:z.number().default(0),active_member_count:z.number().default(0),community_id:z.string().default(""),organization_id:z.string().default(""),created_by_user_id:z.string().default(""),created_date:z.string().default(""),my_role:z.string().default("member"),my_membership_status:z.string().default("active")}).passthrough();
+export const CircleIdentitySchema=z.object({id:z.string(),display_name:z.string(),description:z.string().default(""),image_url:z.string().default(""),tier:z.string().default("free"),status:z.string().default("active"),membership_mode:z.string().default("invite_only"),comparison_mode:z.string().default("benchmark"),comparison_enabled:z.boolean().optional(),member_limit:z.number().default(0),active_member_count:z.number().default(0),community_id:z.string().default(""),organization_id:z.string().default(""),created_by_user_id:z.string().default(""),created_date:z.string().default(""),my_role:z.string().default("member"),my_membership_status:z.string().default("active")}).passthrough();
 export const CircleMemberSchema=z.object({id:z.string(),user_id:z.string().default(""),user_name:z.string().default(""),user_email:z.string().default(""),role_in_circle:z.string().default("member"),membership_status:z.string().default("active"),joined_date:z.string().default("")}).passthrough();
 export const CircleIdeaSchema=z.object({id:z.string(),title:z.string().default(""),description:z.string().default(""),ticker:z.string().default(""),thesis:z.string().default(""),conviction_score:z.number().nullable().optional(),status:z.string().default("open"),created_by_user_id:z.string().default(""),created_by_name:z.string().default(""),created_date:z.string().default(""),updated_date:z.string().default(""),reaction_summary:z.record(z.string(),z.unknown()).default({})}).passthrough();
 export const CircleActivityItemSchema=z.object({id:z.string(),activity_type:z.string().default(""),description:z.string().default(""),user_id:z.string().default(""),user_name:z.string().default(""),metadata:z.record(z.string(),z.unknown()).default({}),created_date:z.string().default("")}).passthrough();
@@ -149,7 +169,7 @@ export const CircleDataSchema=z.object({
  ai_credits:z.object({tier:z.string().default("free"),circle_monthly_credits:z.number().default(0),circle_credits_balance:z.number().default(0),circle_credits_used:z.number().default(0),circle_period_end:z.string().default("")}).passthrough().optional(),models:z.unknown().optional(),pending_invitations:z.array(z.object({id:z.string(),email:z.string(),role_offered:z.string(),status:z.string(),created_date:z.string()}).passthrough()).default([]),total:z.number().optional(),hasMore:z.boolean().optional(),nextCursor:CircleString
 }).passthrough();
 export const CircleSharedPortfolioResponseSchema=CircleDataSchema.extend({section:z.literal("shared_portfolio"),sharedHoldings:z.array(CircleSharedHoldingSchema),sharedActivities:z.array(CircleSharedActivitySchema),sharedAllocations:z.array(CircleSharedAllocationSchema),sharedPerformance:z.array(CircleSharedPerformanceSchema),sharedClosedPositions:z.array(CircleSharedClosedPositionSchema),categoryFlags:CircleSharedCategoryFlagsSchema});
-export const CircleMutationSchema=z.object({apiVersion:z.string().optional(),generatedAt:z.string().optional(),action:z.string(),error:z.object({code:z.string(),message:z.string()}).optional()}).passthrough();
+export const CircleMutationSchema=z.object({apiVersion:z.string().optional(),generatedAt:z.string().optional(),action:z.string(),comparison_mode:z.string().optional(),error:z.object({code:z.string(),message:z.string()}).optional()}).passthrough();
 export type CircleData=z.infer<typeof CircleDataSchema>;export type CircleMutation=z.infer<typeof CircleMutationSchema>;
 export const InteractionChannelSchema=z.enum(["everyone","co_leader","admin"]);
 export const InteractionReactionSchema=z.enum(["like","love","celebrate","insightful","support"]);

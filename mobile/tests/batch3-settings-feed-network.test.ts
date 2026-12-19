@@ -48,9 +48,10 @@ describe("Batch 3 settings rows work or say so plainly",()=>{
   expect(settings).not.toContain("SERVICE REQUIRED");
   expect(settings).not.toContain('value="ENFORCED"');
  });
- it("privacy screen opens hosted Circle personal settings per Circle",()=>{
+ it("privacy screen opens native Circle personal settings per Circle",()=>{
   const privacy=read("app/privacy.tsx");
-  expect(privacy).toContain('openCircleSettings(id,"personal")');
+  expect(privacy).toContain("panel=personal");
+  expect(privacy).not.toContain("hostedFlowService");
   expect(privacy).toContain("No Circles yet");
  });
  it("social safety screen is honest about report/block not being live",()=>{

@@ -1,4 +1,4 @@
-import { AppleTransactionSyncSchema, BillingStatusSchema, BootstrapResponseSchema, CircleDataSchema, CircleMutationSchema, CircleSharedPortfolioResponseSchema, ClubDataSchema, ClubMutationSchema, DashboardResponseSchema, EnvironmentRef, InteractionFeedSchema, InteractionMeetingsSchema, InteractionMutationSchema, InteractionTasksSchema, PlatformAccessResponseSchema, PortfolioDtoSchema, SocialContentItemSchema, SocialReactionSummarySchema, SocialSavedItemSchema, SocialSourceSchema, SoloActivitySchema, SoloAISchema, SoloBankStatementsSchema, SoloBrokerageActionSchema, SoloBrokerageDetailSchema, SoloInvestSchema, SoloMutationResponseSchema, SoloOverviewSchema, SoloPortfolioSchema, SoloReportsSchema } from "@contracts/v1";
+import { AccountDeletionActionSchema, AccountDeletionStatusSchema, AppleTransactionSyncSchema, BillingStatusSchema, BootstrapResponseSchema, CircleDataSchema, CircleMutationSchema, CircleSharedPortfolioResponseSchema, ClubDataSchema, ClubMutationSchema, DashboardResponseSchema, EnvironmentRef, InteractionFeedSchema, InteractionMeetingsSchema, InteractionMutationSchema, InteractionTasksSchema, PlatformAccessResponseSchema, PortfolioDtoSchema, SocialContentItemSchema, SocialReactionSummarySchema, SocialSavedItemSchema, SocialSourceSchema, SoloActivitySchema, SoloAISchema, SoloBankStatementsSchema, SoloBrokerageActionSchema, SoloBrokerageDetailSchema, SoloInvestSchema, SoloMutationResponseSchema, SoloOverviewSchema, SoloPortfolioSchema, SoloReportsSchema } from "@contracts/v1";
 import * as base44Transport from "./transport";
 import type { CoSharesApi } from "../../services/ports";
 import { normalizeServiceError, ServiceError, unwrapResponse } from "../../services/errors";
@@ -171,12 +171,35 @@ async function uploadInteractionPhoto(file:{uri:string;name:string;type:string})
   return {file_uri,name:file.name};
  }catch(error){throw normalizeServiceError(error);}
 }
+
+// Feed photos live in Base44 private storage: file_uri alone is not a
+// loadable URL (that was the blank pale box). Web resolves each private
+// file through Core.CreateFileSignedUrl; mobile does the same, cached
+// until shortly before the signed URL expires.
+const signedPhotoCache=new Map<string,{url:string;expiresAt:number}>();
+async function resolveInteractionPhoto(fileUri:string){
+ const uri=String(fileUri||"").trim();if(!uri)throw new Error("Photo reference is missing.");
+ const cached=signedPhotoCache.get(uri);if(cached&&cached.expiresAt>Date.now()+30_000)return cached.url;
+ const [{loadAccessToken},{base44Configuration}]=await Promise.all([import("./auth"),import("./client")]);
+ const token=await loadAccessToken();if(!token)throw new Error("AUTHENTICATION_REQUIRED");
+ const {appId,serverUrl}=base44Configuration(),expiresIn=3600;
+ try{
+  const response=await fetch(`${serverUrl??"https://base44.app"}/api/apps/${appId}/integration-endpoints/Core/CreateFileSignedUrl`,{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json",Accept:"application/json","X-App-Id":appId},body:JSON.stringify({file_uri:uri,expires_in:expiresIn})});
+  const value=await response.json().catch(()=>({}));
+  const signed=String(value?.signed_url??value?.data?.signed_url??"");
+  if(response.ok&&signed){signedPhotoCache.set(uri,{url:signed,expiresAt:Date.now()+expiresIn*1000});return signed;}
+  if(/^https?:\/\//i.test(uri))return uri;
+  throw new Error(typeof value?.message==="string"?value.message:"The photo could not be loaded.");
+ }catch(error){if(/^https?:\/\//i.test(uri))return uri;throw normalizeServiceError(error);}
+}
 export const base44Api: CoSharesApi = {
   bootstrap: () => invoke("mobileBootstrap", { apiVersion: "v1" }, v => BootstrapResponseSchema.parse(v)),
   dashboard: () => invoke("getDashboardMetrics", {}, v => DashboardResponseSchema.parse(v)),
   platformAccess: () => invoke("rbacService", { action: "check_permission", permission: "platform_admin" }, v => PlatformAccessResponseSchema.parse(v)),
   billingStatus: () => invoke("mobileGetBilling", {apiVersion:"v1"}, v => BillingStatusSchema.parse(v)),
   verifyAppleTransaction: input => invoke("mobileManageBilling", {apiVersion:"v1",action:"verifyAppleTransaction",transaction:input}, v => AppleTransactionSyncSchema.parse(v)),
+  accountDeletionStatus: () => invoke("mobileManageAccountDeletion", {apiVersion:"v1",action:"status"}, v => AccountDeletionStatusSchema.parse(v)),
+  manageAccountDeletion: input => invoke("mobileManageAccountDeletion", {apiVersion:"v1",...input}, v => AccountDeletionActionSchema.parse(v)),
   portfolio: (ref: EnvironmentRef) => invoke("mobileEnvironmentRead", { apiVersion: "v1", operation: "portfolio", ref }, v => PortfolioDtoSchema.parse(v)),
   clubData,
   manageClub: (environmentId:string,body) => invoke("mobileManageClub", {environmentId,clubId:environmentId,club_id:environmentId,...body}, v => ClubMutationSchema.parse(v)),
@@ -187,6 +210,7 @@ export const base44Api: CoSharesApi = {
   interactionMeetings: ref => interactionRead(ref,"meetings",{},v=>InteractionMeetingsSchema.parse(v)),
   manageInteraction: (ref,body) => {const fn=interactionFunction(ref);return invoke(fn.manage,{[fn.id]:ref.environmentId,...body},v=>InteractionMutationSchema.parse(v));},
   uploadInteractionPhoto,
+  resolveInteractionPhoto,
   startClubBrokerage: (environmentId:string,brokerageId:string) => invoke("brokerageConnect", {club_id:environmentId,broker_id:brokerageId,redirect_url:"coshares://flow/callback"}, brokerageAction),
   syncClubBrokerage: async (environmentId:string) => {
     const raw=await clubRead(environmentId,"overview",{limit:1}) as any;
