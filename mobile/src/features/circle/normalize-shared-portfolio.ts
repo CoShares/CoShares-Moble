@@ -1,4 +1,4 @@
-import {isCircleCashHolding} from "./privacy";
+import {explicitCirclePrivacyCategories,isCircleCashHolding} from "./privacy";
 function rows(value:unknown):any[]{if(Array.isArray(value))return value.filter(item=>item&&typeof item==="object"&&!Array.isArray(item));if(value&&typeof value==="object"){const items=(value as any).items;if(Array.isArray(items))return rows(items);return Object.values(value as any).filter(item=>item&&typeof item==="object"&&!Array.isArray(item));}return [];}
 function numeric(value:unknown):number|null{if(typeof value==="number"&&Number.isFinite(value))return value;if(typeof value==="string"&&value.trim()&&Number.isFinite(Number(value)))return Number(value);return null;}
 function explicitBoolean(value:unknown):boolean|undefined{if(typeof value==="boolean")return value;if(value===1||value==="true")return true;if(value===0||value==="false")return false;return undefined;}
@@ -25,6 +25,10 @@ function explicitCategories(value:any):Partial<Record<Category,boolean>>{
   transactions:firstBoolean(fromSource.transactions,fromSource.show_transactions,value?.show_transactions),
   allocations:firstBoolean(fromSource.allocations,fromSource.show_allocations,value?.show_allocations),
  };
+ // Denial wins inside one record (Batch 8): a stale canonical value must
+ // not override the legacy show_* switch web actually writes, or the Hub
+ // gate and the privacy switches disagree with web.
+ Object.assign(explicit,explicitCirclePrivacyCategories(value));
  for(const key of Object.keys(explicit) as Category[])if(explicit[key]===undefined)delete explicit[key];
  return explicit;
 }
@@ -66,8 +70,14 @@ export function normalizeCircleSharedData(value:unknown,viewer:CircleSharedDataV
  // themselves are consumed here and discarded; only the merged explicit
  // categories (stamped when complete) ride the DTO.
  const ledgerByMember=new Map<string,Partial<Record<Category,boolean>>>();
+ // The viewer's own ledger switches ride the DTO as viewer_privacy so the
+ // privacy screen reads the exact record this gate enforces (Batch 8);
+ // admin overrides never rewrite the member's own switch positions.
+ let viewerPrivacy:Partial<Record<Category,boolean>>|undefined;
  for(const record of rows(sourceRoot.privacies??sourceRoot.privacy_records??sourceRoot.privacyRecords)){
   const categories=explicitCategories(record);
+  const recordEmail=text(record.user_email??record.member_email??record.email).toLowerCase();
+  if((viewer.id&&(record.user_id===viewer.id||record.member_id===viewer.id||record.userId===viewer.id||record.memberId===viewer.id))||(viewer.email&&recordEmail&&recordEmail===viewer.email.toLowerCase()))viewerPrivacy=Object.fromEntries(SIX.filter(key=>categories[key]!==undefined).map(key=>[key,categories[key]]));
   for(const key of [record.user_id,record.member_id,record.userId,record.memberId,typeof record.user_email==="string"?record.user_email.toLowerCase():undefined,typeof record.member_email==="string"?record.member_email.toLowerCase():undefined])if(typeof key==="string"&&key)ledgerByMember.set(key,categories);
  }
  const memberKey=(item:any)=>text(item.member_id??item.memberId??item.user_id??item.userId);
@@ -175,5 +185,5 @@ export function normalizeCircleSharedData(value:unknown,viewer:CircleSharedDataV
  const supplied=sourceRoot.categoryFlags??sourceRoot.category_flags??{};
  const categoryFlags={holdingsEnabled:(firstBoolean(supplied.holdingsEnabled,supplied.holdings_enabled)??false)||sharedHoldings.length>0,balancesEnabled:firstBoolean(supplied.balancesEnabled,supplied.balances_enabled)??sharedPerformance.some((item:any)=>item.show_balances),allocationsEnabled:(firstBoolean(supplied.allocationsEnabled,supplied.allocations_enabled)??false)||sharedAllocations.length>0,performanceEnabled:(firstBoolean(supplied.performanceEnabled,supplied.performance_enabled)??false)||sharedPerformance.some((item:any)=>item.show_performance&&item.gain_loss_pct!=null),gainsEnabled:firstBoolean(supplied.gainsEnabled,supplied.gains_enabled)??sharedPerformance.some((item:any)=>item.show_gains),cashEnabled:sharedCash.some((item:any)=>item.cash_balance!=null)||sharedHoldings.some((item:any)=>item.is_cash_equivalent),transactionsEnabled:firstBoolean(supplied.transactionsEnabled,supplied.transactions_enabled)??false,closedPositionsEnabled:(firstBoolean(supplied.closedPositionsEnabled,supplied.closed_positions_enabled)??false)||sharedClosedPositions.length>0};
  const adminOverrides=adminOverridesRaw.filter((item:unknown)=>typeof item==="string");
- return {section:"shared_data",source:"getCircleSharedData",performance_rows_received:performanceSource.length,sharedHoldings,sharedActivities,sharedAllocations,sharedPerformance,sharedClosedPositions,sharedCash,categoryFlags,...(typeof sourceRoot.adminPrivacyMode==="string"?{adminPrivacyMode:sourceRoot.adminPrivacyMode}:typeof sourceRoot.admin_privacy_mode==="string"?{adminPrivacyMode:sourceRoot.admin_privacy_mode}:{}),...(adminOverrides.length?{adminOverrides}:{})};
+ return {section:"shared_data",source:"getCircleSharedData",performance_rows_received:performanceSource.length,sharedHoldings,sharedActivities,sharedAllocations,sharedPerformance,sharedClosedPositions,sharedCash,categoryFlags,...(typeof sourceRoot.adminPrivacyMode==="string"?{adminPrivacyMode:sourceRoot.adminPrivacyMode}:typeof sourceRoot.admin_privacy_mode==="string"?{adminPrivacyMode:sourceRoot.admin_privacy_mode}:{}),...(adminOverrides.length?{adminOverrides}:{}),...(viewerPrivacy&&Object.keys(viewerPrivacy).length?{viewer_privacy:viewerPrivacy}:{})};
 }

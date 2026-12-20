@@ -1,0 +1,49 @@
+import type {CoSharesModels} from "@/models";
+
+// Batch 8: full-screen shared closed positions. Rows arrive only from the
+// gated getCircleSharedData DTO (normalizer already discarded denied
+// values; the hub re-checks closed_positions before handing rows here), so
+// filtering is pure presentation over privacy-authorized data. A row whose
+// Gain/Loss is not shared has total_gain_loss null: it stays in "all" and
+// is never classified winner/loser from a value the member hid.
+export type CircleClosedPosition=CoSharesModels["circleSharedData"]["sharedClosedPositions"][number];
+export type ClosedOutcome="all"|"winners"|"losers";
+export type ClosedDatePreset="all"|"30d"|"90d"|"ytd"|"1y"|"custom";
+export type ClosedPositionFilters={outcome:ClosedOutcome;query:string;memberId:string;preset:ClosedDatePreset;customStart?:string;customEnd?:string;now?:Date};
+export const CLOSED_DATE_PRESETS:{id:ClosedDatePreset;label:string}[]=[{id:"all",label:"All time"},{id:"30d",label:"30D"},{id:"90d",label:"90D"},{id:"ytd",label:"YTD"},{id:"1y",label:"1Y"},{id:"custom",label:"Custom"}];
+
+const parseDay=(value:string|null|undefined)=>{const match=value&&/^(\d{4})-(\d{2})-(\d{2})/.exec(value);if(!match)return null;const date=new Date(Number(match[1]),Number(match[2])-1,Number(match[3]));return Number.isNaN(date.getTime())?null:date;};
+export function closedDateRange(preset:ClosedDatePreset,now=new Date(),customStart="",customEnd=""):{start:Date|null;end:Date|null;valid:boolean}{
+ const end=new Date(now);end.setHours(23,59,59,999);
+ if(preset==="all")return {start:null,end:null,valid:true};
+ if(preset==="custom"){const start=parseDay(customStart),customEndDate=parseDay(customEnd);if(!start||!customEndDate||start>customEndDate)return {start:null,end:null,valid:false};customEndDate.setHours(23,59,59,999);return {start,end:customEndDate,valid:true};}
+ const start=new Date(end);
+ if(preset==="30d")start.setDate(start.getDate()-29);
+ else if(preset==="90d")start.setDate(start.getDate()-89);
+ else if(preset==="1y")start.setFullYear(start.getFullYear()-1),start.setDate(start.getDate()+1);
+ else start.setMonth(0,1);
+ start.setHours(0,0,0,0);
+ return {start,end,valid:true};
+}
+export function filterClosedPositions(rows:CircleClosedPosition[],filters:ClosedPositionFilters){
+ const query=filters.query.trim().toLowerCase(),range=closedDateRange(filters.preset,filters.now??new Date(),filters.customStart,filters.customEnd);
+ const filtered=rows.filter(item=>{
+  if(filters.memberId!=="all"&&item.member_id!==filters.memberId)return false;
+  if(query&&!`${item.symbol} ${item.security_name} ${item.member_name}`.toLowerCase().includes(query))return false;
+  if(filters.outcome==="winners"&&!(item.total_gain_loss!=null&&item.total_gain_loss>0))return false;
+  if(filters.outcome==="losers"&&!(item.total_gain_loss!=null&&item.total_gain_loss<0))return false;
+  if(range.start||range.end){const closed=parseDay(item.close_date);if(!closed)return false;if(range.start&&closed<range.start)return false;if(range.end&&closed>range.end)return false;}
+  return true;
+ });
+ return filtered.sort((a,b)=>(b.close_date??"").localeCompare(a.close_date??"")||a.symbol.localeCompare(b.symbol));
+}
+export function closedPositionCounts(rows:CircleClosedPosition[]){
+ let winners=0,losers=0,unclassified=0;
+ for(const item of rows){if(item.total_gain_loss==null||item.total_gain_loss===0)unclassified++;else if(item.total_gain_loss>0)winners++;else losers++;}
+ return {total:rows.length,winners,losers,unclassified};
+}
+export function closedPositionMembers(rows:CircleClosedPosition[]){
+ const map=new Map<string,string>();
+ for(const item of rows)if(item.member_id)map.set(item.member_id,item.member_name||"Circle member");
+ return [...map].map(([id,name])=>({id,name})).sort((a,b)=>a.name.localeCompare(b.name));
+}

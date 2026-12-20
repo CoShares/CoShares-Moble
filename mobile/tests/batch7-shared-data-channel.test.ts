@@ -4,7 +4,6 @@ import {join,resolve} from "node:path";
 import {CircleSharedDataResponseSchema} from "../contracts/v1";
 import {normalizeCircleSharedData} from "../src/features/circle/normalize-shared-portfolio";
 import {circleComparisonDiagnostics,circleComparisonDiagnosticsLabel,circleComparisonSummary} from "../src/features/circle/comparison";
-import {circleRowCategoryAuthorized} from "../src/features/circle/privacy";
 import {buildCircleReport,type CircleReportSources} from "../src/features/circle/reporting";
 
 // Batch 7 (Derrick, Dec 20, 2026): forget the mobileGetCircleData shared
@@ -196,57 +195,47 @@ describe("Batch 7 mobile privacy gate over privacies records",()=>{
 });
 
 describe("Batch 7 reports built only from the gated DTO",()=>{
- // Same mapping CircleReportStudio applies: holdings need Open Holdings +
- // Position Details + Gain/Loss + Performance; transactions viewer-only.
+ // Batch 8 mapping (mirrors CircleReportStudio): every gated row enters
+ // with nullable fields; each denied category's values are absent inside
+ // the report instead of the member vanishing for missing one switch.
  function reportFor(payload:unknown){
   const shared=normalizeCircleSharedData(payload,viewer) as any;
-  const authorized=(item:any)=>circleRowCategoryAuthorized(item,"open_holdings","u1")&&circleRowCategoryAuthorized(item,"position_details","u1")&&circleRowCategoryAuthorized(item,"gain_loss","u1")&&circleRowCategoryAuthorized(item,"performance","u1");
   const sources:CircleReportSources={
    members:[{id:"m1",user_id:"u1",user_name:"Derrick",user_email:"derrick@example.com",role_in_circle:"admin",membership_status:"active",joined_date:"2026-01-01"},{id:"m2",user_id:"u2",user_name:"Jay",user_email:"jay@example.com",role_in_circle:"member",membership_status:"active",joined_date:"2026-01-01"}] as any,
    ideas:[],watchlists:[],feeds:[],tasks:{tasks:[],assignments:[],messages:[],unread:0,can_manage:false,me_id:"u1"} as any,
-   holdings:shared.sharedHoldings.filter((item:any)=>authorized(item)&&item._vis.market_value&&item._vis.cost_basis&&item._vis.gain_loss&&item.market_value!=null&&item.cost_basis!=null&&item.gain_loss!=null).map((item:any,index:number)=>({id:`h-${index}`,circleId:"c1",memberId:item.member_id,security:item.symbol,assetType:item.asset_type,shares:item.quantity??0,costBasis:item.cost_basis,marketValue:item.market_value,unrealizedGainLoss:item.gain_loss,valuationDate:"2026-12-20",brokerageAccountId:"privacy-filtered",created_date:"2026-12-20",_vis:item._vis,_show_performance:item._show_performance,...(item.privacy_categories?{privacy_categories:item.privacy_categories}:{})})),
+   holdings:shared.sharedHoldings.map((item:any)=>({memberId:item.member_id,security:item.symbol,assetType:item.asset_type,isCash:item.is_cash_equivalent,shares:item.quantity,marketValue:item.market_value,costBasis:item.cost_basis,unrealizedGainLoss:item.gain_loss,returnPct:item.gain_loss_pct,valuationDate:"2026-12-20",is_viewer:item.is_viewer,_vis:item._vis,_show_performance:item._show_performance,...(item.privacy_categories?{privacy_categories:item.privacy_categories}:{})})),
+   closedPositions:shared.sharedClosedPositions.map((item:any)=>({memberId:item.member_id,symbol:item.symbol,assetType:item.asset_type,closeDate:item.close_date,quantity:item.quantity,costBasis:item.cost_basis,proceeds:item.proceeds,totalGainLoss:item.total_gain_loss,returnPct:item.return_pct,is_viewer:item.is_viewer,...(item.privacy_categories?{privacy_categories:item.privacy_categories}:{})})),
+   cash:shared.sharedCash.map((item:any)=>({memberId:item.member_id,cashBalance:item.cash_balance,is_viewer:item.is_viewer,...(item.privacy_categories?{privacy_categories:item.privacy_categories}:{})})),
+   performanceRows:shared.sharedPerformance.map((item:any)=>({memberId:item.member_id,totalValue:item.total_value,costBasis:item.cost_basis,gainLoss:item.gain_loss,returnPct:item.gain_loss_pct,is_viewer:item.is_viewer,...(item.privacy_categories?{privacy_categories:item.privacy_categories}:{})})),
    transactions:shared.sharedActivities.filter((item:any)=>item.is_viewer&&item.amount!=null).map((item:any,index:number)=>({id:`t-${index}`,circleId:"c1",memberId:item.member_id,transactionId:`t-${index}`,tradeDate:item.trade_date,type:item.side||item.activity_type,security:item.symbol,shares:item.quantity??0,price:item.price??0,amount:item.amount,brokerageAccountId:"privacy-filtered",created_date:item.trade_date})),
   };
-  return buildCircleReport({reportId:"member_performance",period:"all",comparison:"none",memberIds:[],now:new Date("2026-12-20T12:00:00")},sources);
+  return buildCircleReport({reportId:"circle_performance",period:"all",comparison:"none",memberIds:["u1"],now:new Date("2026-12-20T12:00:00")},sources);
  }
- it("all sharing: report carries the authorized holding, never cross-member transactions",()=>{
+ it("all sharing: Circle Performance aggregates every member despite a stale selection, never cross-member transactions",()=>{
   const report=reportFor(loaderPayload());
   const json=JSON.stringify(report);
   expect(json).toContain("MSFT");
   expect(json).toContain("987,654");
+  expect(json).toContain("CLSD");
+  expect(json).toContain("SPAXX");
   expect(json).not.toContain("222,333");
+  expect(report.summary.find(item=>item.label==="Members in scope")?.value).toBe("2");
   expect(report.sourceNote).toContain("getCircleSharedData");
  });
- const reportDenials:[string,Record<string,unknown>][]=[
-  ["open_holdings",{show_holdings:false}],
-  ["position_details",{show_balances:false}],
-  ["closed_positions",{show_closed_positions:false}],
-  ["cash_balance",{show_cash:false}],
-  ["gain_loss",{show_gains_losses:false}],
-  ["performance",{show_performance:false}],
+ // Per-category: denied values absent, everything else still reported.
+ const reportDenials:[string,Record<string,unknown>,string[],string[]][]=[
+  ["open_holdings",{show_holdings:false},["MSFT","987,654","SPAXX"],["CLSD"]],
+  ["position_details",{show_balances:false},["987,654","876,543"],["MSFT","765,432"]],
+  ["closed_positions",{show_closed_positions:false},["CLSD","654,321"],["MSFT"]],
+  ["cash_balance",{show_cash:false},["SPAXX","543,210","432,109"],["MSFT"]],
+  ["gain_loss",{show_gains_losses:false},["765,432","110,111","98,999"],["MSFT","987,654"]],
+  ["performance",{show_performance:false},["65.43","20.0%"],["MSFT","765,432"]],
  ];
- for(const [category,off] of reportDenials){
-  it(`${category} denial leaks nowhere in report output`,()=>{
-   const report=reportFor(withJayPrivacy({...legacyAllOn,...off}));
-   const json=JSON.stringify(report);
-   // The gated holding needs all four report categories; cash/closed
-   // sentinels are not report inputs at all once the gate has run.
-   if(category!=="cash_balance"&&category!=="closed_positions"){
-    expect(json).not.toContain("MSFT");
-    expect(json).not.toContain("987,654");
-    expect(json).not.toContain("765,432");
-    // Report holdings need all four categories, so cash holdings are
-    // excluded with them; with Cash Balance itself on (closed denial
-    // case) a shared cash holding in the report is authorized sharing.
-    expect(json).not.toContain("SPAXX");
-    expect(json).not.toContain("543,210");
-   }
-   if(category==="cash_balance"){
-    expect(json).not.toContain("SPAXX");
-    expect(json).not.toContain("543,210");
-   }
-   expect(json).not.toContain("CLSD");
-   expect(json).not.toContain("654,321");
+ for(const [category,off,absent,present] of reportDenials){
+  it(`${category} denial absents only its values in report output`,()=>{
+   const json=JSON.stringify(reportFor(withJayPrivacy({...legacyAllOn,...off})));
+   for(const sentinel of absent)expect(json,sentinel).not.toContain(sentinel);
+   for(const sentinel of present)expect(json,sentinel).toContain(sentinel);
    expect(json).not.toContain("222,333");
   });
  }

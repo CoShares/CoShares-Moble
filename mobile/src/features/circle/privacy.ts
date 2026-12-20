@@ -9,28 +9,43 @@ export type CirclePrivacyCategories={
 
 type UnknownRow=Record<string,unknown>;
 const row=(value:unknown):UnknownRow|undefined=>value&&typeof value==="object"&&!Array.isArray(value)?value as UnknownRow:undefined;
-const bool=(value:unknown)=>value===true;
 
 /**
  * The six-category ledger policy is authoritative. The legacy fields are read
  * only because Base44 uses them for the same six switches on the current web
  * screen; no missing permission is inferred as enabled.
  */
-export function circlePrivacyCategories(value:unknown):CirclePrivacyCategories{
- const source=row(value),categories=row(source?.privacy_categories)??row(source?.privacyCategories)??row(source?.categories);
- // Ledger key variants: canonical six, camelCase, legacy web show_* fields
- // (also when nested inside the categories object), and percent/dollar
- // spellings. A switch that is ON in the ledger must read ON on mobile;
- // only literal true counts, so missing still fails closed.
- const pick=(...values:unknown[])=>values.find(value=>value!==undefined);
- return {
-  open_holdings:bool(pick(categories?.open_holdings,categories?.openHoldings,categories?.show_open_holdings,categories?.show_holdings,source?.show_open_holdings,source?.show_holdings)),
-  position_details:bool(pick(categories?.position_details,categories?.positionDetails,categories?.show_position_details,categories?.show_balances,source?.show_position_details,source?.show_balances)),
-  closed_positions:bool(pick(categories?.closed_positions,categories?.closedPositions,categories?.show_closed_positions,source?.show_closed_positions)),
-  cash_balance:bool(pick(categories?.cash_balance,categories?.cashBalance,categories?.show_cash_balance,categories?.show_cash,source?.show_cash_balance,source?.show_cash)),
-  gain_loss:bool(pick(categories?.gain_loss,categories?.gainLoss,categories?.gain_loss_dollars,categories?.show_gain_loss,categories?.show_gains_losses,source?.show_gain_loss,source?.show_gains_losses,source?.show_gains)),
-  performance:bool(pick(categories?.performance,categories?.performance_pct,categories?.performancePercent,categories?.show_performance,categories?.share_performance,source?.show_performance,source?.show_performance_pct,source?.share_performance,source?.performance_shared)),
+const explicitBool=(value:unknown):boolean|undefined=>value===true||value===1||value==="true"?true:value===false||value===0||value==="false"?false:undefined;
+// Denial wins inside one record: web writes the legacy show_* fields, so a
+// stale canonical privacy_categories value must never resurrect a switch web
+// turned off (Batch 8: Position Details OFF on web, ON on mobile). Unknown
+// stays unknown here; callers fail closed, never default-true.
+export function explicitCirclePrivacyCategories(value:unknown):Partial<CirclePrivacyCategories>{
+ const source=row(value),categories=row(source?.privacy_categories)??row(source?.privacyCategories)??row(source?.categories)??row(source?.privacy);
+ const resolve=(...values:unknown[])=>{const parsed=values.map(explicitBool);return parsed.includes(false)?false:parsed.includes(true)?true:undefined;};
+ const explicit:Partial<CirclePrivacyCategories>={
+  open_holdings:resolve(categories?.open_holdings,categories?.openHoldings,categories?.show_open_holdings,categories?.show_holdings,source?.open_holdings,source?.show_open_holdings,source?.show_holdings),
+  position_details:resolve(categories?.position_details,categories?.positionDetails,categories?.show_position_details,categories?.show_balances,source?.position_details,source?.show_position_details,source?.show_balances),
+  closed_positions:resolve(categories?.closed_positions,categories?.closedPositions,categories?.show_closed_positions,source?.closed_positions,source?.show_closed_positions),
+  cash_balance:resolve(categories?.cash_balance,categories?.cashBalance,categories?.show_cash_balance,categories?.show_cash,source?.cash_balance,source?.show_cash_balance,source?.show_cash),
+  gain_loss:resolve(categories?.gain_loss,categories?.gainLoss,categories?.gain_loss_dollars,categories?.show_gain_loss,categories?.show_gains_losses,categories?.show_gains,source?.gain_loss,source?.gain_loss_dollars,source?.show_gain_loss,source?.show_gains_losses,source?.show_gains),
+  performance:resolve(categories?.performance,categories?.performance_pct,categories?.performancePercent,categories?.show_performance,categories?.share_performance,source?.performance,source?.show_performance,source?.show_performance_pct,source?.share_performance,source?.performance_shared),
  };
+ for(const key of Object.keys(explicit) as (keyof CirclePrivacyCategories)[])if(explicit[key]===undefined)delete explicit[key];
+ return explicit;
+}
+export function circlePrivacyCategories(value:unknown):CirclePrivacyCategories{
+ const explicit=explicitCirclePrivacyCategories(value);
+ return {open_holdings:explicit.open_holdings===true,position_details:explicit.position_details===true,closed_positions:explicit.closed_positions===true,cash_balance:explicit.cash_balance===true,gain_loss:explicit.gain_loss===true,performance:explicit.performance===true};
+}
+// Batch 8: the switches read the same ledger record the Portfolio Hub gate
+// uses — the viewer's row in getCircleSharedData privacies, surfaced as
+// viewer_privacy — and the privacy section only fills categories that record
+// does not speak for. A category neither source speaks for is OFF (unknown
+// is not ON), so the screen can never show a switch the ledger denies.
+export function resolveCirclePrivacySwitches(viewerLedger:unknown,privacySection:unknown):CirclePrivacyCategories{
+ const ledger=explicitCirclePrivacyCategories(viewerLedger),section=explicitCirclePrivacyCategories(privacySection),pick=(key:keyof CirclePrivacyCategories)=>(ledger[key]??section[key])===true;
+ return {open_holdings:pick("open_holdings"),position_details:pick("position_details"),closed_positions:pick("closed_positions"),cash_balance:pick("cash_balance"),gain_loss:pick("gain_loss"),performance:pick("performance")};
 }
 
 export function circlePrivacyMutation(categories:CirclePrivacyCategories,updatedAt?:string|null){

@@ -23,11 +23,54 @@ function soloPortfolioState(value:unknown){
  return {populated};
 }
 
+// Batch 8 reload flakiness: Circle reads were outside snapshot protection,
+// so an intermittent empty success shell (zero performance rows, no circle,
+// no privacy record) overwrote verified data on reload and only a second
+// reload brought it back. These three Circle shapes get the same rule as
+// the daily snapshots. A legitimate update still lands: members unsharing
+// keeps their performance rows (rows received > 0), and an all-off privacy
+// record is still a record — only the empty shell is rejected.
+const SHARED_ARRAYS=["sharedHoldings","sharedActivities","sharedAllocations","sharedPerformance","sharedClosedPositions","sharedCash"];
+function circleSharedDataState(value:unknown){
+ const root=object(value);
+ if(!root||root.section!=="shared_data"||!SHARED_ARRAYS.every(key=>Array.isArray(root[key])))return undefined;
+ const populated=SHARED_ARRAYS.some(key=>root[key].length>0)||(typeof root.performance_rows_received==="number"&&root.performance_rows_received>0);
+ return {populated};
+}
+function circleOverviewState(value:unknown){
+ const root=object(value);
+ if(!root||!("circle" in root)&&root.section!=="overview")return undefined;
+ return {populated:typeof object(root.circle)?.id==="string"&&object(root.circle)?.id!==""};
+}
+function circlePrivacyState(value:unknown){
+ const root=object(value);
+ if(!root||!("privacy" in root)&&root.section!=="privacy")return undefined;
+ const privacy=object(root.privacy);
+ return {populated:Boolean(privacy&&(privacy.id||privacy.user_id||Object.keys(privacy).length>0))};
+}
+const CIRCLE_INSPECTORS=[circleSharedDataState,circleOverviewState,circlePrivacyState];
+/** True when a Circle read succeeded with an empty shell instead of data. */
+export function isCircleEmptyShell(value:unknown){
+ return CIRCLE_INSPECTORS.some(inspect=>{const state=inspect(value);return state!==undefined&&!state.populated;});
+}
+/** Cold-start determinism (Batch 8): a first load that returns an empty
+ * shell retries inside the same load instead of rendering blank until the
+ * next reload. Errors still throw to React Query; a shell that persists
+ * through every attempt is returned as-is so honest empty states render. */
+export async function retryEmptyShell<T>(fetch:()=>Promise<T>,isShell:(value:T)=>boolean,options:{attempts?:number;delayMs?:number;sleep?:(ms:number)=>Promise<void>}={}):Promise<T>{
+ const attempts=options.attempts??3,delayMs=options.delayMs??700,sleep=options.sleep??((ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms)));
+ let value=await fetch();
+ for(let attempt=1;attempt<attempts&&isShell(value);attempt++){await sleep(delayMs*attempt);value=await fetch();}
+ return value;
+}
+
 /** Keep a last verified populated snapshot when an intermittent backend read
- * returns an all-zero/empty shell. This is intentionally limited to the three
- * authoritative daily snapshot shapes; ordinary empty lists still update. */
+ * returns an all-zero/empty shell. This is intentionally limited to the
+ * authoritative daily snapshot shapes plus the three Circle ledger shapes;
+ * ordinary empty lists still update. Errors never reach here — React Query
+ * keeps the last data on error — so verified data survives both. */
 export function preserveVerifiedSnapshot(previous:unknown,next:unknown){
- for(const inspect of [dashboardState,bootstrapState,soloPortfolioState]){
+ for(const inspect of [dashboardState,bootstrapState,soloPortfolioState,...CIRCLE_INSPECTORS]){
   const before=inspect(previous),after=inspect(next);
   if(before?.populated&&after&&!after.populated)return previous;
  }
