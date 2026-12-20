@@ -47,10 +47,30 @@ export function privacyCategoryChanged(a:CirclePrivacyCategories,b:CirclePrivacy
  return (Object.keys(a) as (keyof CirclePrivacyCategories)[]).some(key=>a[key]!==b[key]);
 }
 
-export function circleRowCategoryAuthorized(value:unknown,key:keyof CirclePrivacyCategories,viewerId?:string){
- const source=row(value),memberId=typeof source?.member_id==="string"?source.member_id:typeof source?.memberId==="string"?source.memberId:"";
- if(source?.is_viewer===true||Boolean(viewerId&&memberId===viewerId))return true;
- return source?.privacy_authorized===true&&circlePrivacyCategories(source)[key]===true;
+// Rows reaching this check come only from the server's shared_portfolio
+// projection, which Base44 already privacy-filtered (member category
+// switches + admin Circle Privacy Control + participating accounts). That
+// projection proves authorization by including the row and by its field
+// flags (_vis, _show_performance, show_*); it does not stamp every row
+// with privacy_authorized/privacy_categories metadata. Requiring that
+// metadata (the Dec 18 rule) therefore dropped every authorized
+// cross-member row — the wrong privacy blockage. Explicit denials still
+// win; missing metadata is unknown, not a denial.
+export function circleRowCategoryAuthorized(value:unknown,key:keyof CirclePrivacyCategories,viewerId?:string,viewerEmail?:string){
+ const source=row(value);if(!source)return false;
+ const memberId=typeof source.member_id==="string"?source.member_id:typeof source.memberId==="string"?source.memberId:"";
+ const memberEmail=typeof source.member_email==="string"?source.member_email:typeof source.memberEmail==="string"?source.memberEmail:typeof source.user_email==="string"?source.user_email:"";
+ if(source.is_viewer===true||source.isViewer===true||Boolean(viewerId&&memberId===viewerId)||Boolean(viewerEmail&&memberEmail&&memberEmail.toLowerCase()===viewerEmail.toLowerCase()))return true;
+ if(source.privacy_authorized===false||source.privacyAuthorized===false||source.member_privacy_authorized===false)return false;
+ const categories=row(source.privacy_categories)??row(source.privacyCategories)??row(source.categories);
+ const categoryValue=categories?.[key]??categories?.[key.replace(/_([a-z])/g,(_,letter:string)=>letter.toUpperCase())];
+ if(categoryValue===false)return false;
+ if(categoryValue===true)return true;
+ if(key==="performance"&&(source.show_performance===false||source._show_performance===false))return false;
+ if(key==="open_holdings"&&source.show_holdings===false)return false;
+ if(key==="closed_positions"&&source.show_closed_positions===false)return false;
+ if(key==="gain_loss"&&(source.show_gains===false||source.show_gains_losses===false))return false;
+ return true;
 }
 
 export const circlePrivacyControls:[keyof CirclePrivacyCategories,string,string][]=[

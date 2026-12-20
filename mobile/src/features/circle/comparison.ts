@@ -3,6 +3,7 @@ export type CircleComparisonMode="benchmark"|"group";
 export type CircleComparisonRow={
  member_id:string;
  member_name:string;
+ member_email?:string;
  gain_loss_pct:number|null;
  show_performance:boolean;
  is_viewer?:boolean;
@@ -75,8 +76,8 @@ export function rankedComparisonRows<T extends CircleComparisonRow>(rows:T[]):Ra
  });
 }
 
-export function isViewerRow(row:CircleComparisonRow,viewerId:string|undefined){
- return row.is_viewer===true||Boolean(viewerId&&row.member_id===viewerId);
+export function isViewerRow(row:CircleComparisonRow,viewerId:string|undefined,viewerEmail?:string){
+ return row.is_viewer===true||Boolean(viewerId&&row.member_id===viewerId)||Boolean(viewerEmail&&row.member_email&&row.member_email.toLowerCase()===viewerEmail.toLowerCase());
 }
 
 export type CircleComparisonSummary<T extends CircleComparisonRow>={
@@ -96,12 +97,12 @@ export type CircleComparisonSummary<T extends CircleComparisonRow>={
 // One summary drives both member views. Benchmark exposes only the
 // viewer's own performance against the average; Group adds the ranked
 // sharing list and the viewer's rank. Contributions never enter here.
-export function circleComparisonSummary<T extends CircleComparisonRow>(rows:T[],setting:{mode:CircleComparisonMode;enabled:boolean},viewerId:string|undefined):CircleComparisonSummary<T>{
+export function circleComparisonSummary<T extends CircleComparisonRow>(rows:T[],setting:{mode:CircleComparisonMode;enabled:boolean},viewerId:string|undefined,viewerEmail?:string):CircleComparisonSummary<T>{
  const average=circleAverageReturn(rows),ranked=rankedComparisonRows(rows);
- const own=rows.find(row=>isViewerRow(row,viewerId));
+ const own=rows.find(row=>isViewerRow(row,viewerId,viewerEmail));
  const ownPct=own&&own.gain_loss_pct!=null&&Number.isFinite(own.gain_loss_pct)?own.gain_loss_pct:null;
  const ownSharing=Boolean(own&&sharingPerformance(own));
- const viewerRanked=ranked.find(row=>isViewerRow(row,viewerId));
+ const viewerRanked=ranked.find(row=>isViewerRow(row,viewerId,viewerEmail));
  const state=!setting.enabled?"disabled":average.memberCount===0?"no_sharing_members":!ownSharing?"viewer_not_sharing":"ready";
  return {mode:setting.mode,enabled:setting.enabled,averagePct:average.returnPct,sharingCount:average.memberCount,ownPct,ownSharing,differencePp:ownPct!=null&&average.returnPct!=null?ownPct-average.returnPct:null,rank:viewerRanked?.rank??null,viewerMemberId:viewerRanked?.member_id??null,ranked,state};
 }
@@ -116,7 +117,7 @@ export function circleComparisonAdminFallbackKey(circleId:string){
  return `coshares.circle.${circleId}.comparisonModeAdminFallback`;
 }
 
-export function circleComparisonRows<T extends CircleComparisonRow>(rows:T[],mode:CircleComparisonMode,viewerId:string|undefined):T[]{
+export function circleComparisonRows<T extends CircleComparisonRow>(rows:T[],mode:CircleComparisonMode,viewerId:string|undefined,viewerEmail?:string):T[]{
  if(mode==="group")return rankedComparisonRows(rows);
- return rows.filter(row=>isViewerRow(row,viewerId)&&row.gain_loss_pct!=null).slice(0,1);
+ return rows.filter(row=>isViewerRow(row,viewerId,viewerEmail)&&row.gain_loss_pct!=null).slice(0,1);
 }
