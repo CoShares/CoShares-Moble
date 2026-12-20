@@ -5,6 +5,7 @@ import { normalizeServiceError, ServiceError, unwrapResponse } from "../../servi
 import { SoloConversationDetailSchema } from "@contracts/v1";
 import { coachRequestBody, normalizeCoachReply } from "./coach";
 import {normalizeCircleSharedPortfolio} from "../../features/circle/normalize-shared-portfolio";
+import {sanitizeCircleDataPayload} from "../../features/circle/sanitize-circle-data";
 const {createAuthenticatedBase44Client}=base44Transport;
 
 async function invoke<T>(name: string, body: Record<string, unknown>, parse: (value: unknown) => T): Promise<T> {
@@ -127,6 +128,7 @@ async function clubData(environmentId:string,resource="overview",options:{conver
  }
  return normalizeClubData(mergeClubContributionPages(first,pages),environmentId,resource);
 }
+
 function circlePage(raw:any,section:string){
  const key=section==="portfolio"?"holdings":section==="transactions"?"transactions":null;
  if(key&&raw?.[key]?.items)return {key,page:raw[key]};
@@ -136,7 +138,7 @@ function circlePage(raw:any,section:string){
 async function circleData(environmentId:string,section="overview",options:{cursor?:string;limit?:number;conversationId?:string}={}){
  const request={limit:options.limit??200,...(options.cursor?{cursor:options.cursor}:{}),...(options.conversationId?{conversationId:options.conversationId,conversation_id:options.conversationId}:{})};
  const first:any=await invoke("mobileGetCircleData",{circle_id:environmentId,section,...request},value=>value);
- const initial=circlePage(first,section);if(!initial){const normalized={...first,section:first?.section??section};return section==="shared_portfolio"?CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio(first)):CircleDataSchema.parse(normalized);}
+ const initial=circlePage(first,section);if(!initial){const normalized={...first,section:first?.section??section};return section==="shared_portfolio"?CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio(first)):CircleDataSchema.parse(sanitizeCircleDataPayload(normalized));}
  const items=[...initial.page.items];let current=first;
  for(let count=0;count<19;count++){
   const candidate=circlePage(current,section),cursor=candidate?.page?.nextCursor;
@@ -146,7 +148,7 @@ async function circleData(environmentId:string,section="overview",options:{curso
   const seen=new Set(items.map((item:any)=>String(item?.id??"")));for(const item of next.page.items)if(!seen.has(String(item?.id??"")))items.push(item);
  }
  const merged=initial.key==="holdings"||initial.key==="transactions"?{...first,[initial.key]:{...initial.page,items,total:items.length,hasMore:false,nextCursor:null}}:{...first,[initial.key]:items,total:items.length,hasMore:false,nextCursor:null};
- return CircleDataSchema.parse(merged);
+ return CircleDataSchema.parse(sanitizeCircleDataPayload(merged));
 }
 function interactionFunction(ref:EnvironmentRef){if(ref.environment!=="circle"&&ref.environment!=="club")throw new Error("Interactions are only available in Circle and Club environments.");return ref.environment==="circle"?{read:"mobileGetCircleData",manage:"mobileManageCircle",id:"circle_id"}:{read:"mobileGetClubData",manage:"mobileManageClub",id:"club_id"};}
 function interactionRead<T>(ref:EnvironmentRef,section:"feed"|"tasks"|"meetings",extra:Record<string,unknown>,parse:(value:unknown)=>T){const fn=interactionFunction(ref);return invoke(fn.read,{[fn.id]:ref.environmentId,section,...extra},parse);}
@@ -176,12 +178,14 @@ async function uploadInteractionPhoto(file:{uri:string;name:string;type:string})
 // loadable URL (that was the blank pale box). Web resolves each private
 // file through Core.CreateFileSignedUrl; mobile does the same, cached
 // until shortly before the signed URL expires.
-const signedPhotoCache=new Map<string,{url:string;expiresAt:number}>();
+const signedPhotoCache=new Map<string,{url:string;expiresAt:number}>();let signedPhotoCacheToken="";
 async function resolveInteractionPhoto(fileUri:string){
  const uri=String(fileUri||"").trim();if(!uri)throw new Error("Photo reference is missing.");
- const cached=signedPhotoCache.get(uri);if(cached&&cached.expiresAt>Date.now()+30_000)return cached.url;
  const [{loadAccessToken},{base44Configuration}]=await Promise.all([import("./auth"),import("./client")]);
  const token=await loadAccessToken();if(!token)throw new Error("AUTHENTICATION_REQUIRED");
+ // User-scoped: an account switch clears signed URLs minted for the prior user.
+ if(token!==signedPhotoCacheToken){signedPhotoCache.clear();signedPhotoCacheToken=token;}
+ const cached=signedPhotoCache.get(uri);if(cached&&cached.expiresAt>Date.now()+30_000)return cached.url;
  const {appId,serverUrl}=base44Configuration(),expiresIn=3600;
  try{
   const response=await fetch(`${serverUrl??"https://base44.app"}/api/apps/${appId}/integration-endpoints/Core/CreateFileSignedUrl`,{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json",Accept:"application/json","X-App-Id":appId},body:JSON.stringify({file_uri:uri,expires_in:expiresIn})});

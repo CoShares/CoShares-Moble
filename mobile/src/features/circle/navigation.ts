@@ -12,3 +12,15 @@ export function isCircleLeaderRole(role:string|undefined){return /^(admin|co[_\s
 export function isPremiumCircleTier(tier:string|undefined){return /^premium$/i.test((tier??"").trim());}
 export function hasCircleReportingAccess(role:string|undefined,tier:string|undefined){return isCircleLeaderRole(role)&&isPremiumCircleTier(tier);}
 export const isCircleCoachEligible=hasCircleReportingAccess;
+
+// Cross-invalidation after Circle writes (Batch 6): a privacy or comparison
+// change must refresh every surface that renders it — privacy record, shared
+// projection, reports/AI context, overview (comparison setting), and the
+// dashboard/bootstrap counts — instead of leaving a 24h-stale copy behind.
+export function circleInvalidationKeys(userId:string|undefined,environmentId:string,kind:"privacy"|"comparison"|"membership"){
+ const circle=(resource:string)=>circleQueryKey(userId,environmentId,resource);
+ const shared=[["v1",userId??"anonymous","dashboard"],["v1",userId??"anonymous","bootstrap"]] as const;
+ if(kind==="privacy")return [circle("privacy"),circle("shared-portfolio"),circle("reports"),circle("ai"),circle("overview"),...shared];
+ if(kind==="comparison")return [circle("overview"),circle("shared-portfolio"),...shared];
+ return [circle("overview"),circle("members"),circle("settings"),circle("shared-portfolio"),...shared];
+}

@@ -47,10 +47,13 @@ export function groupComparisonAuthorized(row:CircleComparisonRow){
  return row.admin_comparison_allowed!==false&&sharingPerformance(row);
 }
 
+// One sharing set drives the average, the ranking, and every "of N" count:
+// admin-denied rows are excluded from all three (Batch 6; previously the
+// average counted rows the ranking excluded, overstating the denominator).
 function sharingRows<T extends CircleComparisonRow>(rows:T[]):T[]{
  const seen=new Set<string>(),result:T[]=[];
  for(const row of rows){
-  if(!sharingPerformance(row)||seen.has(row.member_id))continue;
+  if(!sharingPerformance(row)||row.admin_comparison_allowed===false||seen.has(row.member_id))continue;
   seen.add(row.member_id);result.push(row);
  }
  return result;
@@ -68,12 +71,19 @@ export type RankedComparisonRow<T extends CircleComparisonRow>=T&{rank:number};
 // Group ranking: sharing members only, highest Performance (%) first.
 // Ties share a rank (1, 2, 2, 4). Non-sharing members are absent.
 export function rankedComparisonRows<T extends CircleComparisonRow>(rows:T[]):RankedComparisonRow<T>[]{
- const sorted=sharingRows(rows.filter(row=>row.admin_comparison_allowed!==false)).sort((a,b)=>(b.gain_loss_pct as number)-(a.gain_loss_pct as number)||a.member_name.localeCompare(b.member_name));
+ const sorted=sharingRows(rows).sort((a,b)=>(b.gain_loss_pct as number)-(a.gain_loss_pct as number)||a.member_name.localeCompare(b.member_name));
  let rank=0,previous:number|null=null;
  return sorted.map((row,index)=>{
   if(previous==null||row.gain_loss_pct!==previous){rank=index+1;previous=row.gain_loss_pct;}
   return {...row,rank};
  });
+}
+
+// Member ids that count as "sharing" for Portfolio Hub chips/counts:
+// performance sharers only from performance rows, so a non-sharing member
+// never appears as a chip or inflates the sharing count.
+export function sharingPerformanceMemberIds(rows:CircleComparisonRow[]):Set<string>{
+ return new Set(sharingRows(rows).map(row=>row.member_id));
 }
 
 export function isViewerRow(row:CircleComparisonRow,viewerId:string|undefined,viewerEmail?:string){
@@ -105,6 +115,39 @@ export function circleComparisonSummary<T extends CircleComparisonRow>(rows:T[],
  const viewerRanked=ranked.find(row=>isViewerRow(row,viewerId,viewerEmail));
  const state=!setting.enabled?"disabled":average.memberCount===0?"no_sharing_members":!ownSharing?"viewer_not_sharing":"ready";
  return {mode:setting.mode,enabled:setting.enabled,averagePct:average.returnPct,sharingCount:average.memberCount,ownPct,ownSharing,differencePp:ownPct!=null&&average.returnPct!=null?ownPct-average.returnPct:null,rank:viewerRanked?.rank??null,viewerMemberId:viewerRanked?.member_id??null,ranked,state};
+}
+
+export type CircleComparisonDiagnostics={
+ received:number;sharing:number;
+ dropped:{noReturnValue:number;performanceSwitchOff:number;privacyDenied:number;adminComparisonGate:number;duplicateMember:number};
+ viewerMatched:boolean;
+};
+
+// Value-free admin diagnostic (Batch 6): when comparison is empty even
+// though ledger Performance switches are ON, this names the layer dropping
+// rows — server sent no return value, switch flag off in the projection,
+// explicit privacy denial, admin comparison gate, duplicate member rows, or
+// the viewer's own row not matching by id/email/is_viewer. Counts only,
+// never values or names.
+export function circleComparisonDiagnostics(rows:CircleComparisonRow[],viewerId:string|undefined,viewerEmail?:string):CircleComparisonDiagnostics{
+ const dropped={noReturnValue:0,performanceSwitchOff:0,privacyDenied:0,adminComparisonGate:0,duplicateMember:0},seen=new Set<string>();
+ let sharing=0;
+ for(const row of rows){
+  if(seen.has(row.member_id)){dropped.duplicateMember++;continue;}
+  seen.add(row.member_id);
+  if(row.privacy_authorized===false||row.member_privacy_authorized===false||row.privacy_categories?.performance===false){dropped.privacyDenied++;continue;}
+  if(row.show_performance!==true){dropped.performanceSwitchOff++;continue;}
+  if(row.gain_loss_pct==null||!Number.isFinite(row.gain_loss_pct)){dropped.noReturnValue++;continue;}
+  if(row.admin_comparison_allowed===false){dropped.adminComparisonGate++;continue;}
+  sharing++;
+ }
+ return {received:rows.length,sharing,dropped,viewerMatched:rows.some(row=>isViewerRow(row,viewerId,viewerEmail))};
+}
+
+export function circleComparisonDiagnosticsLabel(diagnostics:CircleComparisonDiagnostics,rowsReceivedFromServer?:number){
+ const reasons=[diagnostics.dropped.noReturnValue?`no return value from server ×${diagnostics.dropped.noReturnValue}`:"",diagnostics.dropped.performanceSwitchOff?`performance switch off in projection ×${diagnostics.dropped.performanceSwitchOff}`:"",diagnostics.dropped.privacyDenied?`privacy denial ×${diagnostics.dropped.privacyDenied}`:"",diagnostics.dropped.adminComparisonGate?`admin comparison gate ×${diagnostics.dropped.adminComparisonGate}`:"",diagnostics.dropped.duplicateMember?`duplicate member row ×${diagnostics.dropped.duplicateMember}`:""].filter(Boolean).join(", ");
+ const sent=rowsReceivedFromServer!=null&&rowsReceivedFromServer!==diagnostics.received?` (${rowsReceivedFromServer} sent by server)`:"";
+ return `Admin check: ${diagnostics.received} performance row${diagnostics.received===1?"":"s"} received${sent}, ${diagnostics.sharing} sharing${reasons?` · dropped: ${reasons}`:""}${diagnostics.viewerMatched?"":" · your row was not matched by id/email"}`;
 }
 
 export function circleComparisonPreferenceKey(userId:string,circleId:string){

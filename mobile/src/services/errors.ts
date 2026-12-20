@@ -17,12 +17,16 @@ export function normalizeServiceError(error:unknown):ServiceError{
  if(status===403||code==="FORBIDDEN")return new ServiceError("forbidden","You do not have access to this information.");
  if(status===404||code==="NOT_FOUND")return new ServiceError("not_found","This record is no longer available.");
  if(value?.name==="ZodError")return new ServiceError("invalid_response","We could not read the response. Please retry.");
+ // Preserve a plain server message (capped) instead of discarding it: a
+ // rejected privacy/comparison write must say why, not just "retry".
+ const serverMessage=typeof (nested as {message?:unknown}|undefined)?.message==="string"?(nested as {message:string}).message:typeof value?.message==="string"&&value.message&&value.message!=="AUTHENTICATION_REQUIRED"?value.message:undefined;
+ if(serverMessage)return new ServiceError("unavailable",serverMessage.slice(0,240));
  return new ServiceError("unavailable","CoShares could not complete the request. Please retry.");
 }
 export function unwrapResponse(response:unknown):unknown{
  const envelope=response as {data?:unknown}|null;
  const data=envelope?.data??response;
  if(data&&typeof data==="object"&&"error" in data&&data.error)throw normalizeServiceError(data.error);
- if(data&&typeof data==="object"&&"success" in data&&data.success===false)throw new ServiceError("unavailable","CoShares did not confirm this change. Please retry.");
+ if(data&&typeof data==="object"&&"success" in data&&data.success===false){const message=(data as {message?:unknown}).message;throw new ServiceError("unavailable",typeof message==="string"&&message?message.slice(0,240):"CoShares did not confirm this change. Please retry.");}
  return data;
 }

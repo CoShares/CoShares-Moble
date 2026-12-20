@@ -12,7 +12,7 @@ describe("Batch 4 device fixes",()=>{
   expect(privacy).toContain("panel=personal");
   expect(privacy).not.toContain("hostedFlowService");
   expect(workspace).toContain('initialPanel={params.panel==="personal"?"personal":"menu"}');
-  expect(workspace).toContain("circlePrivacyMutation(draft,privacy?.updated_date)");
+  expect(workspace).toContain("saveCirclePrivacyToLedger");
   expect(workspace).not.toContain('openAccounts={()=>void open("personal")}');
  });
  it("gives billing a back button and registers settings screens without raw headers",()=>{
