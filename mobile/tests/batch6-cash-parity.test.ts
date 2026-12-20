@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
-import {CircleSharedPortfolioResponseSchema} from "../contracts/v1";
-import {normalizeCircleSharedPortfolio} from "../src/features/circle/normalize-shared-portfolio";
+import {CircleSharedDataResponseSchema} from "../contracts/v1";
+import {normalizeCircleSharedData} from "../src/features/circle/normalize-shared-portfolio";
 import {isCircleCashHolding} from "../src/features/circle/privacy";
 
 // Derrick's web HAvOK settings (Dec 20, 2026): Open Holdings ON, Position
@@ -20,7 +20,7 @@ describe("Cash Balance 1-for-1 parity",()=>{
   expect(isCircleCashHolding({symbol:"VOO",security_name:"Vanguard S&P 500 ETF"})).toBe(false);
  });
  it("hides SPAXX entirely when Cash Balance is off and Open Holdings is on",()=>{
-  const out=normalizeCircleSharedPortfolio({sharedHoldings:[holding(),spaxx()],sharedBalances:[{member_name:"Derrick",member_id:"u1",cash_balance:12000,privacy_categories:categories(false)}],sharedAllocations:[{member_name:"Derrick",member_id:"u1",asset_type:"Cash",market_value:12000,pct:70,privacy_categories:categories(false)}]});
+  const out=normalizeCircleSharedData({sharedHoldings:[holding(),spaxx()],sharedBalances:[{member_name:"Derrick",member_id:"u1",cash_balance:12000,privacy_categories:categories(false)}],sharedAllocations:[{member_name:"Derrick",member_id:"u1",asset_type:"Cash",market_value:12000,pct:70,privacy_categories:categories(false)}]});
   expect(out.sharedHoldings.map((h:any)=>h.symbol)).toEqual(["MSFT"]);
   expect(JSON.stringify(out)).not.toContain("SPAXX");
   expect(JSON.stringify(out)).not.toContain("12000");
@@ -29,30 +29,31 @@ describe("Cash Balance 1-for-1 parity",()=>{
   expect(out.categoryFlags.cashEnabled).toBe(false);
  });
  it("shows cash holding and balance when Cash Balance is on, amount independent of Position Details",()=>{
-  const out=normalizeCircleSharedPortfolio({sharedHoldings:[holding({privacy_categories:categories(true)}),spaxx({privacy_categories:categories(true)})],sharedBalances:[{member_name:"Derrick",member_id:"u1",cash_balance:12000,privacy_categories:categories(true)}]});
+  const out=normalizeCircleSharedData({sharedHoldings:[holding({privacy_categories:categories(true)}),spaxx({privacy_categories:categories(true)})],sharedBalances:[{member_name:"Derrick",member_id:"u1",cash_balance:12000,privacy_categories:categories(true)}]});
   const cash=out.sharedHoldings.find((h:any)=>h.symbol==="SPAXX");
   expect(cash).toMatchObject({is_cash_equivalent:true,show_cash:true,market_value:12000,quantity:null,price:null});
   expect(out.sharedCash).toEqual([expect.objectContaining({member_id:"u1",cash_balance:12000,show_cash:true})]);
   expect(out.categoryFlags.cashEnabled).toBe(true);
-  expect(()=>CircleSharedPortfolioResponseSchema.parse(out)).not.toThrow();
+  expect(()=>CircleSharedDataResponseSchema.parse(out)).not.toThrow();
  });
  it("viewer always sees their own cash even with the switch off",()=>{
-  const out=normalizeCircleSharedPortfolio({sharedHoldings:[spaxx({is_viewer:true})],sharedBalances:[{member_name:"Derrick",member_id:"u1",is_viewer:true,cash_balance:12000,privacy_categories:categories(false)}]});
+  const out=normalizeCircleSharedData({sharedHoldings:[spaxx({is_viewer:true})],sharedBalances:[{member_name:"Derrick",member_id:"u1",is_viewer:true,cash_balance:12000,privacy_categories:categories(false)}]});
   expect(out.sharedHoldings).toHaveLength(1);
   expect(out.sharedHoldings[0]).toMatchObject({symbol:"SPAXX",market_value:12000,show_cash:true});
   expect(out.sharedCash[0].cash_balance).toBe(12000);
  });
  it("denied cash amount is discarded, not retained in the DTO",()=>{
-  const out=normalizeCircleSharedPortfolio({sharedBalances:[{member_name:"Alex",member_id:"u2",show_cash:false,cash_balance:9999}]});
+  const out=normalizeCircleSharedData({sharedBalances:[{member_name:"Alex",member_id:"u2",show_cash:false,cash_balance:9999}]});
   expect(out.sharedCash).toEqual([]);
   expect(JSON.stringify(out)).not.toContain("9999");
  });
- it("position details require Open Holdings, same as web",()=>{
-  const out=normalizeCircleSharedPortfolio({sharedHoldings:[holding({privacy_categories:{...categories(false),open_holdings:false,position_details:true},_vis:{symbol:false,quantity:true,price:true,market_value:true,cost_basis:true,gain_loss:false}})]});
-  expect(out.sharedHoldings[0]).toMatchObject({symbol:"",quantity:null,price:null,market_value:null,cost_basis:null,gain_loss_pct:7.2});
+ it("Open Holdings off drops the holding row entirely (Batch 7 gate)",()=>{
+  const out=normalizeCircleSharedData({sharedHoldings:[holding({privacy_categories:{...categories(false),open_holdings:false,position_details:true},_vis:{symbol:false,quantity:true,price:true,market_value:true,cost_basis:true,gain_loss:false}})]});
+  expect(out.sharedHoldings).toEqual([]);
+  expect(JSON.stringify(out)).not.toContain("MSFT");
  });
  it("performance return and name survive under their own categories (web hub rows)",()=>{
-  const out=normalizeCircleSharedPortfolio({sharedHoldings:[holding()]});
+  const out=normalizeCircleSharedData({sharedHoldings:[holding()]});
   expect(out.sharedHoldings[0]).toMatchObject({symbol:"MSFT",security_name:"Microsoft Corporation Common Stock",gain_loss_pct:7.2,gain_loss:null,quantity:null,market_value:null});
  });
 });

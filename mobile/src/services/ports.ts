@@ -20,6 +20,10 @@ export interface CoSharesApi {
  clubData(environmentId:string,resource?:string,options?:{conversationId?:string}):Promise<M["clubData"]>;
  manageClub(environmentId:string,input:{action:string;[key:string]:unknown}):Promise<M["clubMutation"]>;
  circleData(environmentId:string,section?:string,options?:{cursor?:string;limit?:number;conversationId?:string}):Promise<M["circleData"]>;
+ // Existing web loader (getCircleSharedData), not a mobileGetCircleData
+ // section: its sections carry no member financials. Viewer identity lets
+ // the on-device privacy gate keep the viewer's own rows.
+ circleSharedData(environmentId:string,viewer?:{id?:string;email?:string}):Promise<M["circleSharedData"]>;
  manageCircle(environmentId:string,input:{action:string;[key:string]:unknown}):Promise<M["circleMutation"]>;
  interactionFeed(ref:EnvironmentRef,channel:"everyone"|"co_leader"|"admin"):Promise<M["interactionFeed"]>;
  interactionTasks(ref:EnvironmentRef):Promise<M["interactionTasks"]>;

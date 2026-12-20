@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
-import {CircleSharedPortfolioResponseSchema} from "../contracts/v1";
-import {normalizeCircleSharedPortfolio} from "../src/features/circle/normalize-shared-portfolio";
+import {CircleSharedDataResponseSchema} from "../contracts/v1";
+import {normalizeCircleSharedData} from "../src/features/circle/normalize-shared-portfolio";
 import {circleRowCategoryAuthorized} from "../src/features/circle/privacy";
 import {circleComparisonSummary} from "../src/features/circle/comparison";
 
@@ -9,7 +9,6 @@ import {circleComparisonSummary} from "../src/features/circle/comparison";
 // privacy_authorized or privacy_categories stamp, no is_viewer, and the
 // payload also carries raw members/privacies/selections records.
 const webProjection={
- section:"shared_portfolio",
  members:[{id:"m1",user_id:"u1",user_name:"Derrick Anderson",user_email:"derrick@example.com",role_in_circle:"admin",membership_status:"active",joined_date:null},{id:"m2",user_id:"u2",user_name:null,user_email:null,role_in_circle:"member",membership_status:"active",joined_date:null}],
  privacies:[{id:"p1",user_id:"u1",show_performance:true,holdings_privacy_json:"[]"}],
  selections:[{id:"s1",user_id:"u1",account_ids_json:"[\"acct-1\"]"}],
@@ -31,7 +30,7 @@ const webProjection={
 
 describe("Batch 5 Circle privacy blockage",()=>{
  it("parses the web-authorized projection even with raw sibling records and null fields",()=>{
-  const result=CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio(webProjection));
+  const result=CircleSharedDataResponseSchema.parse(normalizeCircleSharedData(webProjection));
   expect(result.sharedPerformance).toHaveLength(3);
   expect(result.sharedHoldings[0].symbol).toBe("AAA");
   // Raw privacy/account-selection records never enter client state.
@@ -40,7 +39,7 @@ describe("Batch 5 Circle privacy blockage",()=>{
   expect(result.members).toEqual([]);
  });
  it("renders authorized cross-member rows that carry _vis/show_* instead of ledger metadata",()=>{
-  const result=CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio(webProjection));
+  const result=CircleSharedDataResponseSchema.parse(normalizeCircleSharedData(webProjection));
   expect(circleRowCategoryAuthorized(result.sharedHoldings[0],"open_holdings","u1")).toBe(true);
   expect(circleRowCategoryAuthorized(result.sharedAllocations[0],"position_details","u1")).toBe(true);
   expect(circleRowCategoryAuthorized(result.sharedClosedPositions[0],"closed_positions","u1")).toBe(true);
@@ -49,7 +48,7 @@ describe("Batch 5 Circle privacy blockage",()=>{
   expect(circleRowCategoryAuthorized({member_id:"u2",privacy_authorized:false},"open_holdings","u1")).toBe(false);
   expect(circleRowCategoryAuthorized({member_id:"u2",privacy_categories:{open_holdings:false,position_details:true,closed_positions:true,cash_balance:true,gain_loss:true,performance:true}},"open_holdings","u1")).toBe(false);
   expect(circleRowCategoryAuthorized({member_id:"u2",show_performance:false},"performance","u1")).toBe(false);
-  const result=CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio(webProjection));
+  const result=CircleSharedDataResponseSchema.parse(normalizeCircleSharedData(webProjection));
   const summary=circleComparisonSummary(result.sharedPerformance,{mode:"group",enabled:true},"u1","derrick@example.com");
   expect(summary.sharingCount).toBe(2);
   expect(summary.ranked.map(row=>row.member_id)).toEqual(["u1","u2"]);
@@ -57,25 +56,25 @@ describe("Batch 5 Circle privacy blockage",()=>{
   expect(summary.averagePct).toBeCloseTo((11.11+5.26)/2);
  });
  it("does not invent a Performance denial from a partial categories object",()=>{
-  const result=CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio({sharedPerformance:[{member_id:"u2",member_name:"Jay",gain_loss_pct:7.5,show_performance:true,privacy_categories:{open_holdings:true}}]}));
+  const result=CircleSharedDataResponseSchema.parse(normalizeCircleSharedData({sharedPerformance:[{member_id:"u2",member_name:"Jay",gain_loss_pct:7.5,show_performance:true,privacy_categories:{open_holdings:true}}]}));
   expect(result.sharedPerformance[0].show_performance).toBe(true);
   expect(result.sharedPerformance[0].gain_loss_pct).toBe(7.5);
   expect(result.sharedPerformance[0].privacy_categories).toBeUndefined();
  });
  it("folds an explicit Performance denial into show_performance and hides the value",()=>{
-  const result=CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio({sharedPerformance:[{member_id:"u2",member_name:"Jay",gain_loss_pct:7.5,show_performance:true,privacy_categories:{performance:false}}]}));
+  const result=CircleSharedDataResponseSchema.parse(normalizeCircleSharedData({sharedPerformance:[{member_id:"u2",member_name:"Jay",gain_loss_pct:7.5,show_performance:true,privacy_categories:{performance:false}}]}));
   expect(result.sharedPerformance[0].show_performance).toBe(false);
   expect(result.sharedPerformance[0].gain_loss_pct).toBeNull();
  });
  it("keeps the viewer's own performance visible and matches the viewer by email",()=>{
-  const result=CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio({sharedPerformance:[{member_id:"membership-9",member_name:"Derrick",member_email:"Derrick@Example.com",gain_loss_pct:3.2,show_performance:false,is_viewer:true}]}));
+  const result=CircleSharedDataResponseSchema.parse(normalizeCircleSharedData({sharedPerformance:[{member_id:"membership-9",member_name:"Derrick",member_email:"Derrick@Example.com",gain_loss_pct:3.2,show_performance:false,is_viewer:true}]}));
   expect(result.sharedPerformance[0].gain_loss_pct).toBe(3.2);
   const summary=circleComparisonSummary(result.sharedPerformance,{mode:"benchmark",enabled:true},"u1","derrick@example.com");
   expect(summary.ownPct).toBe(3.2);
   expect(summary.state).toBe("no_sharing_members");
  });
  it("survives null and sparse rows without blanking the projection",()=>{
-  const result=CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio({sharedPerformance:[null,{member_id:"u2",gain_loss_pct:"4.5",show_performance:1}],sharedHoldings:[null,{}],sharedActivities:[{member_id:"u2",settlement_date:1767225600000}],sharedClosedPositions:[{member_id:"u2",open_date:1767225600000}]}));
+  const result=CircleSharedDataResponseSchema.parse(normalizeCircleSharedData({sharedPerformance:[null,{member_id:"u2",gain_loss_pct:"4.5",show_performance:1}],sharedHoldings:[null,{}],sharedActivities:[{member_id:"u2",settlement_date:1767225600000}],sharedClosedPositions:[{member_id:"u2",open_date:1767225600000}]}));
   expect(result.sharedPerformance).toHaveLength(1);
   expect(result.sharedPerformance[0].gain_loss_pct).toBe(4.5);
   expect(result.sharedActivities[0].settlement_date).toContain("2026");

@@ -31,8 +31,8 @@ export function circleComparisonSetting(circle:{comparison_mode?:unknown;compari
 // A member counts only when they share performance: a finite Performance
 // (%) plus the sharing switch on, with no explicit privacy denial. The
 // viewer gets no exception — a member who has not shared is absent from
-// the average and the ranking, never counted as zero. The shared-portfolio
-// response is already the server's authorized projection, so a legacy row
+// the average and the ranking, never counted as zero. The shared-data
+// DTO is already gated by each member's switches, so a legacy row
 // carrying show_performance without the newer metadata still counts.
 export function sharingPerformance(row:CircleComparisonRow){
  if(row.gain_loss_pct==null||!Number.isFinite(row.gain_loss_pct))return false;
@@ -145,9 +145,10 @@ export function circleComparisonDiagnostics(rows:CircleComparisonRow[],viewerId:
 }
 
 export function circleComparisonDiagnosticsLabel(diagnostics:CircleComparisonDiagnostics,rowsReceivedFromServer?:number){
+ // Source named so one screenshot proves which channel fed the card.
  const reasons=[diagnostics.dropped.noReturnValue?`no return value from server ×${diagnostics.dropped.noReturnValue}`:"",diagnostics.dropped.performanceSwitchOff?`performance switch off in projection ×${diagnostics.dropped.performanceSwitchOff}`:"",diagnostics.dropped.privacyDenied?`privacy denial ×${diagnostics.dropped.privacyDenied}`:"",diagnostics.dropped.adminComparisonGate?`admin comparison gate ×${diagnostics.dropped.adminComparisonGate}`:"",diagnostics.dropped.duplicateMember?`duplicate member row ×${diagnostics.dropped.duplicateMember}`:""].filter(Boolean).join(", ");
  const sent=rowsReceivedFromServer!=null&&rowsReceivedFromServer!==diagnostics.received?` (${rowsReceivedFromServer} sent by server)`:"";
- return `Admin check: ${diagnostics.received} performance row${diagnostics.received===1?"":"s"} received${sent}, ${diagnostics.sharing} sharing${reasons?` · dropped: ${reasons}`:""}${diagnostics.viewerMatched?"":" · your row was not matched by id/email"}`;
+ return `Admin check: source getCircleSharedData · ${diagnostics.received} performance row${diagnostics.received===1?"":"s"} received${sent}, ${diagnostics.sharing} sharing${reasons?` · dropped: ${reasons}`:""}${diagnostics.viewerMatched?"":" · your row was not matched by id/email"}`;
 }
 
 export function circleComparisonPreferenceKey(userId:string,circleId:string){

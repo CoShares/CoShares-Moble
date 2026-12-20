@@ -83,30 +83,32 @@ that workflow inside a screen. Do not add a duplicate local ledger or conversati
 
 ## Circle shared Portfolio Hub authorization boundary
 
-The native Circle Portfolio Hub requests `mobileGetCircleData` with the
-`shared_portfolio` section. That response is a fail-closed presentation DTO; native
-does not query the generic Circle `portfolio` or `transactions` sections and does
-not reconstruct privacy from raw financial rows.
+Batch 7 (Dec 20, 2026, founder decision): the shared portfolio section of
+`mobileGetCircleData` is abandoned — the server answers "Unknown section"
+and its other sections (overview/members/privacy/reports/activity/settings/
+ai) carry no member financials. Identity, comparison mode, and the viewer's
+switches still come from those sections. Circle member financials come from
+the existing deployed web function `getCircleSharedData({circle_id})` — the
+same loader the web Portfolio Hub and AI Coach use. No new Base44 section
+is added, and native still never queries the generic Circle `portfolio` or
+`transactions` sections.
 
-Before returning this section, the Base44 function must:
+That loader already nulls most denied fields, but it includes
+cash/money-market holdings regardless of the Cash Balance switch and ships
+raw `privacies`/`selections`/`account_id` alongside. The phone is therefore
+the enforcement gate: the normalizer builds each member's explicit
+categories from the ledger privacy records (canonical six plus legacy
+`show_*`, including transactions/allocations), merges row-level categories
+and `_vis`/`show_*` flags as secondary evidence, respects admin-overridden
+categories the loader already applied, keeps the viewer's own rows, and
+discards every denied or unknown cross-member financial value before it
+reaches state, reports, or Coach context. Raw privacies, selections, and
+account ids never enter the DTO. Reports are built only from that gated
+DTO, transactions in reports are the viewer's own, and Coach reads no
+direct shared financials.
 
-1. authenticate with `auth.me()` and confirm an active `CircleMember` record for
-   the signed-in user and requested Circle before using any service-role reads;
-2. call the same effective privacy and selected-account loader used by the web
-   Portfolio Hub;
-3. return active-member-only `sharedHoldings`, `sharedActivities`,
-   `sharedAllocations`, `sharedPerformance`, and `sharedClosedPositions`, plus the
-   server-derived `categoryFlags`;
-4. retain nulls and per-field holding visibility instead of substituting zero;
-5. exclude raw brokerage connections, privacy records, account selections, and
-   all unapproved financial fields from the mobile DTO; and
-6. return 403/404 without financial data when the authenticated user is not an
-   active member, including when a valid Circle ID is substituted from another
-   membership.
-
-The strict mobile response schema rejects a missing array, missing category flags,
-or a response labeled as another section. This is intentional: an unsupported or
-partial backend response renders an unavailable state instead of falling back to
-cached or unfiltered financial data. Privacy or participating-account changes must
-invalidate the shared Portfolio Hub response; the mobile hosted-settings return and
-manual Circle refresh both refetch this section.
+The strict mobile response schema (`section: "shared_data"`,
+`source: "getCircleSharedData"`) rejects a missing array or category flags.
+Privacy or participating-account changes invalidate the shared-data query;
+the admin diagnostic names the source and counts performance rows received,
+rows sharing, and value-free drop reasons.

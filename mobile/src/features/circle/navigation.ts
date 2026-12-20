@@ -20,7 +20,7 @@ export const isCircleCoachEligible=hasCircleReportingAccess;
 export function circleInvalidationKeys(userId:string|undefined,environmentId:string,kind:"privacy"|"comparison"|"membership"){
  const circle=(resource:string)=>circleQueryKey(userId,environmentId,resource);
  const shared=[["v1",userId??"anonymous","dashboard"],["v1",userId??"anonymous","bootstrap"]] as const;
- if(kind==="privacy")return [circle("privacy"),circle("shared-portfolio"),circle("reports"),circle("ai"),circle("overview"),...shared];
- if(kind==="comparison")return [circle("overview"),circle("shared-portfolio"),...shared];
- return [circle("overview"),circle("members"),circle("settings"),circle("shared-portfolio"),...shared];
+ if(kind==="privacy")return [circle("privacy"),circle("shared-data"),circle("reports"),circle("ai"),circle("overview"),...shared];
+ if(kind==="comparison")return [circle("overview"),circle("shared-data"),...shared];
+ return [circle("overview"),circle("members"),circle("settings"),circle("shared-data"),...shared];
 }

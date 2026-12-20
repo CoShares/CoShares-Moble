@@ -1,8 +1,8 @@
 import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {describe,expect,it} from "vitest";
-import {AccountDeletionStatusSchema,CircleSharedPortfolioResponseSchema} from "../contracts/v1";
-import {normalizeCircleSharedPortfolio} from "../src/features/circle/normalize-shared-portfolio";
+import {AccountDeletionStatusSchema,CircleSharedDataResponseSchema} from "../contracts/v1";
+import {normalizeCircleSharedData} from "../src/features/circle/normalize-shared-portfolio";
 
 const read=(path:string)=>readFileSync(resolve(process.cwd(),path),"utf8");
 
@@ -44,9 +44,9 @@ describe("Batch 4 device fixes",()=>{
   expect(screen).toContain("Photo unavailable");
   expect(screen).not.toContain("source={{uri:image.file_uri}}");
  });
- it("normalizes a sparse shared-portfolio projection instead of blanking comparison",()=>{
-  const normalized=normalizeCircleSharedPortfolio({data:{shared_performance:[{user_id:"u1",name:"Derrick",return_pct:4.5,show_performance:true,admin_comparison_allowed:true,member_privacy_authorized:true}],shared_holdings:[{ticker:"AAA",shares:"2",value:"100"}],shared_allocations:[{label:"Stock",value:100,percent:100}],shared_closed_positions:[{ticker:"BBB"}],shared_activities:[{type:"buy",amount:"5"}]}});
-  const parsed=CircleSharedPortfolioResponseSchema.parse(normalized);
+ it("normalizes a sparse shared-data projection instead of blanking comparison",()=>{
+  const normalized=normalizeCircleSharedData({data:{shared_performance:[{user_id:"u1",name:"Derrick",return_pct:4.5,show_performance:true,admin_comparison_allowed:true,member_privacy_authorized:true}],shared_holdings:[{ticker:"AAA",shares:"2",value:"100"}],shared_allocations:[{label:"Stock",value:100,percent:100}],shared_closed_positions:[{ticker:"BBB"}],shared_activities:[{type:"buy",amount:"5"}]}});
+  const parsed=CircleSharedDataResponseSchema.parse(normalized);
   expect(parsed.sharedPerformance[0].gain_loss_pct).toBe(4.5);
   expect(parsed.sharedHoldings[0]._vis.symbol).toBe(false);
   expect(parsed.sharedClosedPositions[0].position_key).toContain("BBB");

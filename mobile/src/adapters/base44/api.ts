@@ -1,10 +1,10 @@
-import { AccountDeletionActionSchema, AccountDeletionStatusSchema, AppleTransactionSyncSchema, BillingStatusSchema, BootstrapResponseSchema, CircleDataSchema, CircleMutationSchema, CircleSharedPortfolioResponseSchema, ClubDataSchema, ClubMutationSchema, DashboardResponseSchema, EnvironmentRef, InteractionFeedSchema, InteractionMeetingsSchema, InteractionMutationSchema, InteractionTasksSchema, PlatformAccessResponseSchema, PortfolioDtoSchema, SocialContentItemSchema, SocialReactionSummarySchema, SocialSavedItemSchema, SocialSourceSchema, SoloActivitySchema, SoloAISchema, SoloBankStatementsSchema, SoloBrokerageActionSchema, SoloBrokerageDetailSchema, SoloInvestSchema, SoloMutationResponseSchema, SoloOverviewSchema, SoloPortfolioSchema, SoloReportsSchema } from "@contracts/v1";
+import { AccountDeletionActionSchema, AccountDeletionStatusSchema, AppleTransactionSyncSchema, BillingStatusSchema, BootstrapResponseSchema, CircleDataSchema, CircleMutationSchema, CircleSharedDataResponseSchema, ClubDataSchema, ClubMutationSchema, DashboardResponseSchema, EnvironmentRef, InteractionFeedSchema, InteractionMeetingsSchema, InteractionMutationSchema, InteractionTasksSchema, PlatformAccessResponseSchema, PortfolioDtoSchema, SocialContentItemSchema, SocialReactionSummarySchema, SocialSavedItemSchema, SocialSourceSchema, SoloActivitySchema, SoloAISchema, SoloBankStatementsSchema, SoloBrokerageActionSchema, SoloBrokerageDetailSchema, SoloInvestSchema, SoloMutationResponseSchema, SoloOverviewSchema, SoloPortfolioSchema, SoloReportsSchema } from "@contracts/v1";
 import * as base44Transport from "./transport";
 import type { CoSharesApi } from "../../services/ports";
 import { normalizeServiceError, ServiceError, unwrapResponse } from "../../services/errors";
 import { SoloConversationDetailSchema } from "@contracts/v1";
 import { coachRequestBody, normalizeCoachReply } from "./coach";
-import {normalizeCircleSharedPortfolio} from "../../features/circle/normalize-shared-portfolio";
+import {normalizeCircleSharedData} from "../../features/circle/normalize-shared-portfolio";
 import {sanitizeCircleDataPayload} from "../../features/circle/sanitize-circle-data";
 const {createAuthenticatedBase44Client}=base44Transport;
 
@@ -138,7 +138,7 @@ function circlePage(raw:any,section:string){
 async function circleData(environmentId:string,section="overview",options:{cursor?:string;limit?:number;conversationId?:string}={}){
  const request={limit:options.limit??200,...(options.cursor?{cursor:options.cursor}:{}),...(options.conversationId?{conversationId:options.conversationId,conversation_id:options.conversationId}:{})};
  const first:any=await invoke("mobileGetCircleData",{circle_id:environmentId,section,...request},value=>value);
- const initial=circlePage(first,section);if(!initial){const normalized={...first,section:first?.section??section};return section==="shared_portfolio"?CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio(first)):CircleDataSchema.parse(sanitizeCircleDataPayload(normalized));}
+ const initial=circlePage(first,section);if(!initial){const normalized={...first,section:first?.section??section};return CircleDataSchema.parse(sanitizeCircleDataPayload(normalized));}
  const items=[...initial.page.items];let current=first;
  for(let count=0;count<19;count++){
   const candidate=circlePage(current,section),cursor=candidate?.page?.nextCursor;
@@ -149,6 +149,15 @@ async function circleData(environmentId:string,section="overview",options:{curso
  }
  const merged=initial.key==="holdings"||initial.key==="transactions"?{...first,[initial.key]:{...initial.page,items,total:items.length,hasMore:false,nextCursor:null}}:{...first,[initial.key]:items,total:items.length,hasMore:false,nextCursor:null};
  return CircleDataSchema.parse(sanitizeCircleDataPayload(merged));
+}
+// Batch 7: Circle member financials come from the existing deployed web
+// function getCircleSharedData (the Portfolio Hub/Coach loader). The
+// mobileGetCircleData sections carry identity/mode/switches only, and the
+// shared portfolio section it never had is abandoned — no new Base44
+// section. The normalizer is the on-device privacy gate over the loader
+// payload (raw privacies/selections/account ids never enter state).
+async function circleSharedData(environmentId:string,viewer:{id?:string;email?:string}={}){
+ return invoke("getCircleSharedData",{circle_id:environmentId},value=>CircleSharedDataResponseSchema.parse(normalizeCircleSharedData(value,viewer)));
 }
 function interactionFunction(ref:EnvironmentRef){if(ref.environment!=="circle"&&ref.environment!=="club")throw new Error("Interactions are only available in Circle and Club environments.");return ref.environment==="circle"?{read:"mobileGetCircleData",manage:"mobileManageCircle",id:"circle_id"}:{read:"mobileGetClubData",manage:"mobileManageClub",id:"club_id"};}
 function interactionRead<T>(ref:EnvironmentRef,section:"feed"|"tasks"|"meetings",extra:Record<string,unknown>,parse:(value:unknown)=>T){const fn=interactionFunction(ref);return invoke(fn.read,{[fn.id]:ref.environmentId,section,...extra},parse);}
@@ -208,6 +217,7 @@ export const base44Api: CoSharesApi = {
   clubData,
   manageClub: (environmentId:string,body) => invoke("mobileManageClub", {environmentId,clubId:environmentId,club_id:environmentId,...body}, v => ClubMutationSchema.parse(v)),
   circleData,
+  circleSharedData,
   manageCircle: (environmentId:string,body) => invoke("mobileManageCircle", {circle_id:environmentId,...body}, v => CircleMutationSchema.parse(v)),
   interactionFeed: (ref,channel) => interactionRead(ref,"feed",{channel},v=>InteractionFeedSchema.parse(v)),
   interactionTasks: ref => interactionRead(ref,"tasks",{},v=>InteractionTasksSchema.parse(v)),

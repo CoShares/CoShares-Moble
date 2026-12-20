@@ -78,12 +78,12 @@ export type CirclePrivacySaveDeps={
  // Refetch the ledger privacy record and the shared projection after the
  // write; both return the freshest server state, not the cache.
  refetchPrivacy:()=>Promise<unknown>;
- refetchSharedPortfolio:()=>Promise<unknown>;
+ refetchSharedData:()=>Promise<unknown>;
 };
 
 // Ledger-as-source-of-truth save (Derrick, Dec 20, 2026): a switch changed on
 // mobile must land in the same CirclePrivacy ledger record web reads, then
-// the phone re-reads privacy + shared_portfolio so what it renders is the
+// the phone re-reads privacy + shared data so what it renders is the
 // ledger's truth on both platforms. Success is reported only after the
 // refetched ledger record matches the switches the member set; any failure
 // (including an undeployed updatePrivacy action) throws so the UI rolls the
@@ -96,7 +96,7 @@ export async function saveCirclePrivacyToLedger(deps:CirclePrivacySaveDeps,draft
   throw new Error(`Privacy was not saved to the shared ledger, so your switches were put back. ${error instanceof Error?error.message:"Please retry."} If this keeps happening, the mobileManageCircle updatePrivacy server action may not be deployed yet.`);
  }
  if(result.error)throw new Error(`Privacy was not saved to the shared ledger, so your switches were put back. ${result.error.message}`);
- const [privacy]=await Promise.all([deps.refetchPrivacy(),deps.refetchSharedPortfolio()]);
+ const [privacy]=await Promise.all([deps.refetchPrivacy(),deps.refetchSharedData()]);
  if(!privacy)throw new Error("Privacy may have saved, but the shared ledger could not be re-read to confirm it. Pull to refresh and check the switches before relying on them.");
  const confirmed=circlePrivacyCategories(privacy);
  if(privacyCategoryChanged(confirmed,draft)){
@@ -105,15 +105,11 @@ export async function saveCirclePrivacyToLedger(deps:CirclePrivacySaveDeps,draft
  return confirmed;
 }
 
-// Rows reaching this check come only from the server's shared_portfolio
-// projection, which Base44 already privacy-filtered (member category
-// switches + admin Circle Privacy Control + participating accounts). That
-// projection proves authorization by including the row and by its field
-// flags (_vis, _show_performance, show_*); it does not stamp every row
-// with privacy_authorized/privacy_categories metadata. Requiring that
-// metadata (the Dec 18 rule) therefore dropped every authorized
-// cross-member row — the wrong privacy blockage. Explicit denials still
-// win; missing metadata is unknown, not a denial.
+// Rows reaching this check come only from the gated getCircleSharedData
+// DTO: the normalizer already discarded every value the member's ledger
+// switches deny (Batch 7), so this is the render-side second check.
+// Explicit denials still win; missing metadata on a row whose values
+// survived the gate is unknown, not a denial (the Dec 18 blockage).
 export function circleRowCategoryAuthorized(value:unknown,key:keyof CirclePrivacyCategories,viewerId?:string,viewerEmail?:string){
  const source=row(value);if(!source)return false;
  const memberId=typeof source.member_id==="string"?source.member_id:typeof source.memberId==="string"?source.memberId:"";

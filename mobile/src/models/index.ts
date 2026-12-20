@@ -28,6 +28,7 @@ export type CoSharesModels={
  clubData:z.output<typeof contracts.ClubDataSchema>;
  clubMutation:z.output<typeof contracts.ClubMutationSchema>;
  circleData:z.output<typeof contracts.CircleDataSchema>;
+ circleSharedData:z.output<typeof contracts.CircleSharedDataResponseSchema>;
  circleMutation:z.output<typeof contracts.CircleMutationSchema>;
  interactionFeed:z.output<typeof contracts.InteractionFeedSchema>;
  interactionTasks:z.output<typeof contracts.InteractionTasksSchema>;

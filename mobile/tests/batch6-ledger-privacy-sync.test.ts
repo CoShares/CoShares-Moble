@@ -1,11 +1,11 @@
 import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {describe,expect,it} from "vitest";
-import {BootstrapResponseSchema,CircleDataSchema,CircleMutationSchema,CircleSharedPortfolioResponseSchema,DashboardResponseSchema,InteractionFeedSchema,InteractionMutationSchema} from "../contracts/v1";
+import {BootstrapResponseSchema,CircleDataSchema,CircleMutationSchema,CircleSharedDataResponseSchema,DashboardResponseSchema,InteractionFeedSchema,InteractionMutationSchema} from "../contracts/v1";
 import {sanitizeCircleDataPayload} from "../src/features/circle/sanitize-circle-data";
 import {circleComparisonDiagnostics,circleComparisonDiagnosticsLabel,circleComparisonSummary,sharingPerformanceMemberIds} from "../src/features/circle/comparison";
 import {circleInvalidationKeys} from "../src/features/circle/navigation";
-import {normalizeCircleSharedPortfolio} from "../src/features/circle/normalize-shared-portfolio";
+import {normalizeCircleSharedData} from "../src/features/circle/normalize-shared-portfolio";
 import {CIRCLE_CASH_BALANCE_NOTE,CIRCLE_PARTICIPATING_ACCOUNTS_NOTE,circlePrivacyCategories,circlePrivacyMutation,circleRowCategoryAuthorized,saveCirclePrivacyToLedger} from "../src/features/circle/privacy";
 import {queryRetry} from "../src/query/client";
 import {ServiceError,unwrapResponse} from "../src/services/errors";
@@ -30,31 +30,30 @@ describe("Batch 6 privacy chain: ledger record to mobile switches",()=>{
 });
 
 describe("Batch 6 privacy save: ledger is the source of truth",()=>{
- it("saves, refetches privacy and shared_portfolio, and confirms against the ledger",async()=>{
+ it("saves, refetches privacy and shared data, and confirms against the ledger",async()=>{
   const calls:string[]=[];
   const confirmed=await saveCirclePrivacyToLedger({
    manage:async body=>{calls.push(`manage:${body.action}`);expect(body).toMatchObject({privacy_categories:allOn,show_performance:true});return {};},
    refetchPrivacy:async()=>{calls.push("privacy");return ledgerRecord;},
-   refetchSharedPortfolio:async()=>{calls.push("shared");return {};},
+   refetchSharedData:async()=>{calls.push("shared");return {};},
   },allOn,ledgerRecord.updated_date);
   expect(confirmed).toEqual(allOn);
   expect(calls).toEqual(["manage:updatePrivacy","privacy","shared"]);
  });
  it("never fakes a save when the server action is undeployed or rejects",async()=>{
-  await expect(saveCirclePrivacyToLedger({manage:async()=>{throw new ServiceError("not_found","This record is no longer available.");},refetchPrivacy:async()=>ledgerRecord,refetchSharedPortfolio:async()=>({})},allOn)).rejects.toThrow(/was not saved to the shared ledger.*updatePrivacy server action may not be deployed/);
-  await expect(saveCirclePrivacyToLedger({manage:async()=>({error:{message:"Privacy record is locked."}}),refetchPrivacy:async()=>ledgerRecord,refetchSharedPortfolio:async()=>({})},allOn)).rejects.toThrow(/was not saved.*Privacy record is locked/);
+  await expect(saveCirclePrivacyToLedger({manage:async()=>{throw new ServiceError("not_found","This record is no longer available.");},refetchPrivacy:async()=>ledgerRecord,refetchSharedData:async()=>({})},allOn)).rejects.toThrow(/was not saved to the shared ledger.*updatePrivacy server action may not be deployed/);
+  await expect(saveCirclePrivacyToLedger({manage:async()=>({error:{message:"Privacy record is locked."}}),refetchPrivacy:async()=>ledgerRecord,refetchSharedData:async()=>({})},allOn)).rejects.toThrow(/was not saved.*Privacy record is locked/);
  });
  it("rolls back when the refetched ledger does not confirm the switches",async()=>{
-  await expect(saveCirclePrivacyToLedger({manage:async()=>({}),refetchPrivacy:async()=>({...ledgerRecord,show_performance:false,privacy_categories:{...allOn,performance:false}}),refetchSharedPortfolio:async()=>({})},allOn)).rejects.toThrow(/did not confirm/);
-  await expect(saveCirclePrivacyToLedger({manage:async()=>({}),refetchPrivacy:async()=>undefined,refetchSharedPortfolio:async()=>({})},allOn)).rejects.toThrow(/could not be re-read to confirm/);
+  await expect(saveCirclePrivacyToLedger({manage:async()=>({}),refetchPrivacy:async()=>({...ledgerRecord,show_performance:false,privacy_categories:{...allOn,performance:false}}),refetchSharedData:async()=>({})},allOn)).rejects.toThrow(/did not confirm/);
+  await expect(saveCirclePrivacyToLedger({manage:async()=>({}),refetchPrivacy:async()=>undefined,refetchSharedData:async()=>({})},allOn)).rejects.toThrow(/could not be re-read to confirm/);
  });
 });
 
-// Exact shared_portfolio projection shape with every member's Performance
+// Loader-shaped payload with every member's Performance
 // sharing ON in the ledger: rows prove authorization by inclusion plus
 // _vis/show_* flags, no privacy_authorized stamp, no is_viewer.
 const allSharingProjection={
- section:"shared_portfolio",
  members:[{id:"m1",user_id:"u1"}],privacies:[{user_id:"u1",show_performance:true}],selections:[{user_id:"u1",account_ids_json:"[]"}],
  sharedBalances:[{member_id:"u2",account_id:"acct-2",cash_balance:500,total_value:1500}],
  sharedHoldings:[{member_name:"Jay",member_id:"u2",symbol:"AAA",security_name:"Alpha",quantity:10,price:5,market_value:50,cost_basis:40,gain_loss:10,gain_loss_pct:25,asset_type:"Stock",_vis:{symbol:true,quantity:true,price:true,market_value:true,cost_basis:true,gain_loss:true},_show_performance:true}],
@@ -71,7 +70,7 @@ const allSharingProjection={
 
 describe("Batch 6 privacy chain: projection to comparison and Portfolio Hub",()=>{
  it("counts every sharing member when ledger Performance sharing is ON for all",()=>{
-  const result=CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio(allSharingProjection));
+  const result=CircleSharedDataResponseSchema.parse(normalizeCircleSharedData(allSharingProjection));
   const summary=circleComparisonSummary(result.sharedPerformance,{mode:"group",enabled:true},"u1","derrick@example.com");
   expect(summary.sharingCount).toBe(3);
   expect(summary.ranked.map(row=>row.member_id)).toEqual(["u1","u2","u3"]);
@@ -96,7 +95,7 @@ describe("Batch 6 privacy chain: projection to comparison and Portfolio Hub",()=
   expect(JSON.stringify(result)).not.toContain("acct-2");
  });
  it("accepts performance field-name variants without dropping sharing rows",()=>{
-  const result=CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio({member_performance:[
+  const result=CircleSharedDataResponseSchema.parse(normalizeCircleSharedData({member_performance:[
    {member_id:"u1",member_name:"Derrick",performance_pct:4.5,privacy_categories:{show_performance:true}},
    {member_id:"u2",member_name:"Jay",returnPercentage:2.5,share_performance:true},
    {member_id:"u3",member_name:"Sam",performance:{return_pct:1.5},show_performance:1},
@@ -138,7 +137,7 @@ describe("Batch 6 privacy chain: projection to comparison and Portfolio Hub",()=
 
 describe("Batch 6 client discard of denied values",()=>{
  it("nulls denied performance, holding, allocation, and closed-position values on arrival",()=>{
-  const result=CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio({
+  const result=CircleSharedDataResponseSchema.parse(normalizeCircleSharedData({
    sharedPerformance:[{member_id:"u2",member_name:"Jay",total_value:1500,cost_basis:1400,gain_loss:100,gain_loss_pct:7.14,cash_balance:500,show_balances:false,show_gains:false,show_performance:false}],
    sharedHoldings:[{member_id:"u2",member_name:"Jay",symbol:"AAA",security_name:"Alpha",quantity:10,price:5,market_value:50,cost_basis:40,gain_loss:10,gain_loss_pct:25,asset_type:"Stock",_vis:{symbol:false,quantity:false,price:false,market_value:false,cost_basis:false,gain_loss:false},_show_performance:false}],
    sharedAllocations:[{member_id:"u2",member_name:"Jay",asset_type:"Stock",market_value:50,pct:100,privacy_categories:{...allOn,position_details:false}}],
@@ -147,13 +146,14 @@ describe("Batch 6 client discard of denied values",()=>{
   }));
   expect(result.sharedPerformance[0]).toMatchObject({total_value:null,cost_basis:null,gain_loss:null,gain_loss_pct:null,show_performance:false});
   expect(JSON.stringify(result)).not.toContain("cash_balance\":500");
-  expect(result.sharedHoldings[0]).toMatchObject({symbol:"",security_name:"",quantity:null,price:null,market_value:null,cost_basis:null,gain_loss:null,gain_loss_pct:null});
+  // Open Holdings denied by _vis: the row is dropped, not blanked (Batch 7).
+  expect(result.sharedHoldings).toEqual([]);
   expect(result.sharedAllocations[0]).toMatchObject({market_value:null,pct:null});
   expect(result.sharedClosedPositions[0]).toMatchObject({symbol:"AAA",quantity:null,cost_basis:null,proceeds:null,total_gain_loss:null,return_pct:null});
   expect(result.sharedActivities.map(row=>row.member_id)).toEqual(["u1"]);
  });
  it("survives an absurd numeric date without rejecting the projection",()=>{
-  const result=CircleSharedPortfolioResponseSchema.parse(normalizeCircleSharedPortfolio({sharedClosedPositions:[{member_id:"u2",symbol:"AAA",open_date:99999999999999999,close_date:"2026-02-01"}]}));
+  const result=CircleSharedDataResponseSchema.parse(normalizeCircleSharedData({sharedClosedPositions:[{member_id:"u2",symbol:"AAA",open_date:99999999999999999,close_date:"2026-02-01"}]}));
   expect(result.sharedClosedPositions[0].open_date).toBeNull();
   expect(result.sharedClosedPositions[0].close_date).toBe("2026-02-01");
  });
@@ -205,7 +205,7 @@ describe("Batch 6 cache, keys, and honest copy",()=>{
  it("cross-invalidates privacy and comparison writes including dashboard/bootstrap",()=>{
   const privacyKeys=circleInvalidationKeys("u1","c1","privacy").map(key=>key.join("/"));
   expect(privacyKeys).toContain("v1/u1/circle/c1/privacy");
-  expect(privacyKeys).toContain("v1/u1/circle/c1/shared-portfolio");
+  expect(privacyKeys).toContain("v1/u1/circle/c1/shared-data");
   expect(privacyKeys).toContain("v1/u1/dashboard");
   expect(privacyKeys).toContain("v1/u1/bootstrap");
   expect(circleInvalidationKeys("u1","c1","comparison").map(key=>key.join("/"))).toContain("v1/u1/circle/c1/overview");
