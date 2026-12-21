@@ -73,15 +73,17 @@ export type AccountDeletionAction=z.infer<typeof AccountDeletionActionSchema>;
 const httpUrlOrNull=(value:unknown)=>{if(typeof value!=="string"||!value.trim())return null;try{const url=new URL(value.trim());return url.protocol==="https:"||url.protocol==="http:"?url.href:null;}catch{return null;}};
 const textOrNull=(value:unknown)=>typeof value==="string"&&value.trim()?value.trim():null;
 // Network members arrive only when Base44 Prompt 2 lands; aliases keep the
-// client tolerant of snake_case/camelCase. Contact fields are stripped
-// unless the member's consent flag is explicitly true (fail-closed).
+// client tolerant of snake_case/camelCase. Batch 10 (Derrick, Dec 21 2026):
+// emails are shown in Network quick-adds so a member can be invited from
+// the list; that direction supersedes the earlier consent-only default for
+// email on this surface. Phone stays consent-gated (fail-closed).
 export const NetworkMemberSchema=z.object({}).passthrough().transform((raw:any)=>{
  const contact=(raw.contact&&typeof raw.contact==="object")?raw.contact:{};
  const consented=raw.contactConsented===true||raw.contact_consented===true||raw.shareContactInfo===true||raw.share_contact_info===true||raw.contactSharingConsent===true||contact.consented===true;
  const sharedRaw=raw.sharedGroups??raw.shared_groups??raw.sharedEnvironments??raw.shared_environments??[];
  const sharedGroups=(Array.isArray(sharedRaw)?sharedRaw:[]).map((g:any)=>typeof g==="string"?g:textOrNull(g?.name??g?.displayName??g?.display_name)).filter((g:any):g is string=>!!g);
  for(const key of["sharedClub","shared_club","sharedCircle","shared_circle","clubName","circleName"]) {const v=textOrNull(raw[key]);if(v&&!sharedGroups.includes(v))sharedGroups.push(v);}
- return {id:textOrNull(raw.id??raw.userId??raw.user_id??raw.memberId??raw.member_id)??"",name:textOrNull(raw.name??raw.displayName??raw.display_name??raw.fullName??raw.full_name)??"CoShares member",avatarUrl:httpUrlOrNull(raw.avatarUrl??raw.avatar_url??raw.profilePicture??raw.profile_picture??raw.profilePictureUrl??raw.photoUrl??raw.photo_url),sharedGroups,contactConsented:consented,contactEmail:consented?textOrNull(raw.contactEmail??raw.contact_email??contact.email):null,contactPhone:consented?textOrNull(raw.contactPhone??raw.contact_phone??raw.phone??contact.phone):null};
+ return {id:textOrNull(raw.id??raw.userId??raw.user_id??raw.memberId??raw.member_id)??"",name:textOrNull(raw.name??raw.displayName??raw.display_name??raw.fullName??raw.full_name)??"CoShares member",avatarUrl:httpUrlOrNull(raw.avatarUrl??raw.avatar_url??raw.profilePicture??raw.profile_picture??raw.profilePictureUrl??raw.photoUrl??raw.photo_url),sharedGroups,contactConsented:consented,contactEmail:textOrNull(raw.contactEmail??raw.contact_email??raw.email??contact.email),contactPhone:consented?textOrNull(raw.contactPhone??raw.contact_phone??raw.phone??contact.phone):null};
 });
 export type NetworkMember=z.infer<typeof NetworkMemberSchema>;
 export const DashboardResponseSchema = z.object({

@@ -6,7 +6,10 @@ import { colors, spacing } from "@/theme/tokens";
 
 export function AppHeader() {
   const [menuOpen, setMenuOpen] = useState(false);
-  const go = (href: "/(tabs)" | "/(tabs)/social" | "/(tabs)/settings") => { setMenuOpen(false); router.push(href); };
+  // Batch 10 fix 4: navigate, never push, to a tab route. Pushing stacked a
+  // fresh copy of the tab navigator each time, which looked like the whole
+  // app reloading (Derrick, Dec 21).
+  const go = (href: "/(tabs)" | "/(tabs)/social" | "/(tabs)/settings") => { setMenuOpen(false); router.navigate(href); };
   return <><SafeAreaView edges={["top"]} style={styles.safe}><View style={styles.row}>
     <View style={styles.brand}><Image source={require("../../../assets/coshares-mark.png")} style={styles.mark} resizeMode="contain" /><Text style={styles.wordmark}>CoShares</Text></View>
     <Pressable accessibilityRole="button" accessibilityLabel="Open menu" onPress={() => setMenuOpen(true)} style={({ pressed }) => [styles.menuButton, pressed && styles.pressed]}><View style={styles.menuLine} /><View style={[styles.menuLine, styles.menuLineShort]} /></Pressable>

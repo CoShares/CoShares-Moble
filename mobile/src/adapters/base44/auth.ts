@@ -5,6 +5,7 @@ import * as WebBrowser from "expo-web-browser";
 import { AuthCallbackError, isAuthAttemptFresh, parseAuthCallback } from "../../services/auth-callback";
 import { createBase44Client, base44Configuration } from "./client";
 import type { CoSharesUser as AuthenticatedUser } from "../../models";
+import { flushActivity, recordActivity } from "../../services/activity";
 
 const TOKEN_KEY = "coshares.base44.accessToken";
 const STATE_KEY = "coshares.auth.attempt";
@@ -50,6 +51,8 @@ export async function beginHostedLogin(loginUrl: string) {
   tokenCache = accessToken;
   verifiedUser = user;
   sessionListeners.forEach(listener => listener(true));
+  recordActivity({ action: "signed_in", environmentType: "account" });
+  void flushActivity();
   return { status: "success" as const, user };
 }
 
@@ -110,6 +113,7 @@ export function subscribeToSession(listener: (authenticated: boolean) => void) {
   return () => { sessionListeners.delete(listener); };
 }
 export async function clearSession() {
+  if (tokenCache) { recordActivity({ action: "signed_out", environmentType: "account" }); await Promise.race([flushActivity().catch(() => undefined), new Promise(done => setTimeout(done, 1200))]); }
   sessionEpoch += 1;
   tokenCache = null;
   verifiedUser = null;

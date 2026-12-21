@@ -1,8 +1,12 @@
 import {router,useLocalSearchParams} from "expo-router";
-import {useMutation,useQuery,useQueryClient} from "@tanstack/react-query";
+import {useMutation,useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import {feedBadgeCount,meetingBadgeCount,taskBadgeCount} from "@/features/feed/badge-counts";
+import {FEED_CHANNELS,parseReadWatermarks,readMarksKey,type ReadWatermarks} from "@/features/feed/feed-interactions";
 import {useEffect,useMemo,useState} from "react";
 import {ActivityIndicator,Alert,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from "react-native";
 import {CircleShell} from "./CircleShell";
+import {useActivityView} from "@/services/useActivityView";
 import {CircleCoach} from "./CircleCoach";
 import {CircleReportStudio} from "./CircleReportStudio";
 import {ClosedPositionsModal} from "./ClosedPositionsModal";
@@ -59,9 +63,18 @@ export function CircleWorkspace({environmentId,area}:{environmentId:string;area:
 function Home({circle,comparison,isAdmin}:{circle:ReturnType<typeof useCircleEnvironment>;comparison:ComparisonSetting;isAdmin:boolean}){
  const id=circle.membership!.environmentId,viewerId=circle.identity.data?.id,viewerEmail=circle.identity.data?.email,holdings=(circle.sharedData.data?.sharedHoldings??[]).filter(item=>circleRowCategoryAuthorized(item,"open_holdings",viewerId,viewerEmail)),overview=circle.overview.data;
  const ref={environment:"circle" as const,environmentId:id};
- const feed=useQuery({queryKey:["interaction",circle.identity.data?.id??"anonymous","circle",id,"feed-everyone"],queryFn:()=>cosharesApi.interactionFeed(ref,"everyone"),retry:1});
- const tasks=useQuery({queryKey:["interaction",circle.identity.data?.id??"anonymous","circle",id,"tasks"],queryFn:()=>cosharesApi.interactionTasks(ref),retry:1});
- const meetings=useQuery({queryKey:["interaction",circle.identity.data?.id??"anonymous","circle",id,"meetings"],queryFn:()=>cosharesApi.interactionMeetings(ref),retry:1});
+ // Batch 10 fix 2: dashboard badges derive from the same payloads and
+ // seen watermarks as the detail screens, never raw server unread counts
+ // (which lagged and badged Derrick for a feed/task with nothing new).
+ // Interaction queries refetch on mount so returning from detail clears.
+ const feedChannels=useQueries({queries:FEED_CHANNELS.map(channel=>({queryKey:["interaction",circle.identity.data?.id??"anonymous","circle",id,`feed-${channel}`],queryFn:()=>cosharesApi.interactionFeed(ref,channel),retry:1,staleTime:0,refetchOnMount:"always" as const}))});
+ const tasks=useQuery({queryKey:["interaction",circle.identity.data?.id??"anonymous","circle",id,"tasks"],queryFn:()=>cosharesApi.interactionTasks(ref),retry:1,staleTime:0,refetchOnMount:"always"});
+ const meetings=useQuery({queryKey:["interaction",circle.identity.data?.id??"anonymous","circle",id,"meetings"],queryFn:()=>cosharesApi.interactionMeetings(ref),retry:1,staleTime:0,refetchOnMount:"always"});
+ const [readMarks,setReadMarks]=useState<ReadWatermarks>({});
+ useEffect(()=>{let live=true;AsyncStorage.getItem(readMarksKey(viewerId,"circle",id)).then(raw=>{if(live)setReadMarks(parseReadWatermarks(raw));}).catch(()=>undefined);return ()=>{live=false;};},[viewerId,id]);
+ const feedBadge=feedBadgeCount({channels:Object.fromEntries(FEED_CHANNELS.map((channel,index)=>[channel,feedChannels[index]?.data?.posts])),watermarks:readMarks,userId:viewerId});
+ const tasksBadge=tasks.data?taskBadgeCount(tasks.data.tasks):undefined;
+ const meetingsBadge=meetings.data?meetingBadgeCount(meetings.data.meetings):undefined;
  const open=(destination:"feed"|"tasks"|"meetings")=>router.push(`/environment/circle/${encodeURIComponent(id)}/community/${destination}` as never);
  const portfolioUnavailable=circle.sharedData.isError&&!circle.sharedData.data;
  const memberCount=overview?.member_count??overview?.circle?.active_member_count,status=portfolioUnavailable?"DATA UNAVAILABLE":circle.sharedData.isFetching?"REFRESHING":"PRIVACY FILTERED",premium=isPremiumCircleTier(overview?.circle?.tier);
@@ -70,10 +83,11 @@ function Home({circle,comparison,isAdmin}:{circle:ReturnType<typeof useCircleEnv
  // card is just performance, average/rank, sharing count, admin setting.
  const performance=circle.sharedData.data?.sharedPerformance??[],summary=circleComparisonSummary(performance,comparison,viewerId,viewerEmail),diagnostic=isAdmin&&(portfolioUnavailable||circle.sharedData.isError||circle.sharedData.data?.performance_rows_received===0)?`${circleComparisonDiagnosticsLabel(circleComparisonDiagnostics(performance,viewerId,viewerEmail),circle.sharedData.data?.performance_rows_received)}${circle.sharedData.error?` · error: ${circle.sharedData.error.message.slice(0,140)}`:""}`:undefined;
  const hero=premium?<ComparisonHero summary={summary} adminPreview={comparison.adminPreview} isAdmin={isAdmin} loading={circle.sharedData.isLoading&&!circle.sharedData.data} unavailable={portfolioUnavailable} status={status} diagnostic={diagnostic} onRetry={()=>void circle.sharedData.refetch()}/>:<View style={s.hero}><View style={s.orbit}/><Text style={s.heroLabel}>CIRCLE PORTFOLIO HUB</Text><Text style={s.heroValue}>{portfolioUnavailable?"—":circle.sharedData.isLoading?"…":String(holdings.length)}</Text><Text style={s.heroCopy}>{portfolioUnavailable?"Authorized shared portfolio data is temporarily unavailable.":holdings.length?`shared holding${holdings.length===1?"":"s"} across members who enabled sharing` :"No holdings are shared under the current Circle privacy settings."}</Text><Text style={s.heroStatus}>●  {status}</Text></View>;
- return <>{hero}<ClubSection title="Circle at a glance"><View style={s.two}><ClubMetric label="MEMBERS" value={memberCount==null?"—":String(memberCount)} copy="Active Circle memberships on web."/><ClubMetric label="YOUR ACCESS" value={overview?.roleInCircle||overview?.circle?.my_role||"member"} copy={`${overview?.circle?.tier||"free"} Circle tier.`} dark/></View></ClubSection><ClubSection title="Connect with your Circle"><ActivityOption title="Feed" copy="Everyone, Co-Leaders, Admin, and Polls" glyph="✦" badge={feed.data?.unread_total} onPress={()=>open("feed")}/><ActivityOption title="Tasks" copy="Assignments, questions, progress, and due dates" glyph="✓" badge={tasks.data?.unread} onPress={()=>open("tasks")}/><ActivityOption title="Meetings" copy="Upcoming sessions, agendas, notes, and decisions" glyph="◷" badge={meetings.data?.unread} onPress={()=>open("meetings")}/></ClubSection></>;
+ return <>{hero}<ClubSection title="Circle at a glance"><View style={s.two}><ClubMetric label="MEMBERS" value={memberCount==null?"—":String(memberCount)} copy="Active Circle memberships on web."/><ClubMetric label="YOUR ACCESS" value={overview?.roleInCircle||overview?.circle?.my_role||"member"} copy={`${overview?.circle?.tier||"free"} Circle tier.`} dark/></View></ClubSection><ClubSection title="Connect with your Circle"><ActivityOption title="Feed" copy="Everyone, Co-Leaders, Admin, and Polls" glyph="✦" badge={feedBadge} onPress={()=>open("feed")}/><ActivityOption title="Tasks" copy="Assignments, questions, progress, and due dates" glyph="✓" badge={tasksBadge} onPress={()=>open("tasks")}/><ActivityOption title="Meetings" copy="Upcoming sessions, agendas, notes, and decisions" glyph="◷" badge={meetingsBadge} onPress={()=>open("meetings")}/></ClubSection></>;
 }
 
 function ComparisonHero({summary,adminPreview,isAdmin,loading,unavailable,status,diagnostic,onRetry}:{summary:ReturnType<typeof circleComparisonSummary>;adminPreview:boolean;isAdmin:boolean;loading:boolean;unavailable:boolean;status:string;diagnostic?:string;onRetry?:()=>void}){
+ useActivityView({action:"comparison_viewed",environmentType:"circle",details:{mode:summary.mode}});
  const format=(value:number|null|undefined)=>value==null?"—":`${value>=0?"+":""}${value.toFixed(2)}%`;
  const points=(value:number)=>`${Math.abs(value).toFixed(2)} percentage point${Math.abs(value)===1?"":"s"}`;
  const sharingCopy=`Average of ${summary.sharingCount} member${summary.sharingCount===1?"":"s"} who share performance.`;

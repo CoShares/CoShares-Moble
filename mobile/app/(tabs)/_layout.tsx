@@ -41,7 +41,10 @@ export default function TabsLayout() {
   return <><StatusBar style="dark" /><Tabs screenOptions={{
     headerShown: false,
     animation: "fade",
+    // Batch 10 fix 4: keep visited tabs mounted and frozen off-screen so
+    // switching tabs never remounts (and visibly reloads) a screen.
     lazy: true,
+    freezeOnBlur: true,
     sceneStyle: { backgroundColor: colors.cream },
     tabBarActiveTintColor: colors.forest,
     tabBarInactiveTintColor: "#92978E",
@@ -52,7 +55,10 @@ export default function TabsLayout() {
   }}>
     <Tabs.Screen name="index" options={{ title: "Dashboard", tabBarIcon: props => <TabGlyph name="dashboard" {...props} /> }} />
     <Tabs.Screen name="social" options={{ title: "Social", tabBarIcon: props => <TabGlyph name="social" {...props} /> }} />
-    <Tabs.Screen name="admin" options={{ title: "Admin", href: isSuperAdmin ? undefined : null, tabBarIcon: props => <TabGlyph name="admin" {...props} /> }} />
+    {/* Route set stays stable: toggling href when the access check resolved
+        remounted every tab scene. Non-admins simply get no button; the
+        Admin screen itself still verifies permission server-side. */}
+    <Tabs.Screen name="admin" options={{ title: "Admin", tabBarButton: isSuperAdmin ? undefined : () => null, tabBarIcon: props => <TabGlyph name="admin" {...props} /> }} />
     <Tabs.Screen name="settings" options={{ href: null }} />
   </Tabs></>;
 }

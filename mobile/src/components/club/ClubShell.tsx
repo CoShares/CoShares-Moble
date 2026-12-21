@@ -4,8 +4,10 @@ import { Keyboard, KeyboardAvoidingView, Platform, Pressable, RefreshControl, Sc
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ClubArea, clubAreas, clubRoute } from "@/features/club/navigation";
 import { colors, spacing } from "@/theme/tokens";
+import { useActivityView } from "@/services/useActivityView";
 
 export function ClubShell({ environmentId, name, role, active, eyebrow, title, copy, refreshing=false, onRefresh, backToPrevious=false, composer, focused=false, children }: { environmentId:string; name:string; role?:string; active:ClubArea; eyebrow:string; title:string; copy?:string; refreshing?:boolean; onRefresh?:()=>void; backToPrevious?:boolean; composer?:ReactNode; focused?:boolean; children:ReactNode }) {
+  useActivityView({action:"club_viewed",environmentType:"club",environmentId,environmentName:name,details:{area:active}});
   const [keyboardOpen,setKeyboardOpen]=useState(false);
   useEffect(()=>{if(!composer)return;const show=Keyboard.addListener("keyboardDidShow",()=>setKeyboardOpen(true)),hide=Keyboard.addListener("keyboardDidHide",()=>setKeyboardOpen(false));return()=>{show.remove();hide.remove();};},[!!composer]);
   const goBack=()=>{if(backToPrevious&&router.canGoBack())router.back();else if(backToPrevious)router.replace(clubRoute(environmentId,"invest") as never);else router.replace("/(tabs)");};

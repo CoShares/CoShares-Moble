@@ -1,6 +1,16 @@
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import type {AuthenticationType} from "expo-local-authentication";
+import {requireOptionalNativeModule} from "expo-modules-core";
+
+// Batch 10 fix 3: a dev build compiled before expo-local-authentication
+// was added throws on import and red-screens Profile & Settings
+// (Derrick, Dec 21). Check the native module first; degrade to
+// unavailable instead of importing blind.
+async function loadLocalAuthentication(){
+  if(!requireOptionalNativeModule("ExpoLocalAuthentication"))return undefined;
+  try{return await import("expo-local-authentication");}catch{return undefined;}
+}
 
 const ENABLED_KEY="coshares.security.biometricEnabled";
 const BINDING_KEY="coshares.security.biometricBinding";
@@ -9,7 +19,8 @@ export type BiometricAvailability={available:boolean;enrolled:boolean;label:stri
 
 export async function biometricAvailability():Promise<BiometricAvailability>{
   try{
-    const LocalAuthentication=await import("expo-local-authentication");
+    const LocalAuthentication=await loadLocalAuthentication();
+    if(!LocalAuthentication)return {available:false,enrolled:false,label:"Biometrics",types:[]};
     const [available,enrolled,types]=await Promise.all([
       LocalAuthentication.hasHardwareAsync(),
       LocalAuthentication.isEnrolledAsync(),
@@ -23,7 +34,8 @@ export async function biometricAvailability():Promise<BiometricAvailability>{
 export async function biometricUnlockEnabled(){return (await SecureStore.getItemAsync(ENABLED_KEY))==="true";}
 
 export async function enableBiometricUnlock(){
-  const LocalAuthentication=await import("expo-local-authentication");
+  const LocalAuthentication=await loadLocalAuthentication();
+  if(!LocalAuthentication)throw new Error("Biometrics need a newly compiled CoShares development or TestFlight build.");
   const availability=await biometricAvailability();
   if(!availability.available)throw new Error("Biometric authentication is not available on this device.");
   if(!availability.enrolled)throw new Error(`Set up ${availability.label} in iPhone Settings before enabling CoShares unlock.`);

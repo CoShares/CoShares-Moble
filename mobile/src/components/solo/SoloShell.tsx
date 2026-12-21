@@ -4,8 +4,10 @@ import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleS
 import { SafeAreaView } from "react-native-safe-area-context";
 import { SoloArea, soloAreas, soloAreaRoutes } from "@/features/solo/placeholder";
 import { colors, spacing } from "@/theme/tokens";
+import { useActivityView } from "@/services/useActivityView";
 
 export function SoloShell({ active, eyebrow, title, copy, children, composer, focused=false, onBack, backLabel="Return to Dashboard" }: { active: SoloArea; eyebrow: string; title: string; copy?: string; children: ReactNode; composer?: ReactNode; focused?: boolean; onBack?:()=>void; backLabel?:string }) {
+  useActivityView({action:"solo_viewed",environmentType:"solo",details:{area:active}});
   const [keyboardOpen,setKeyboardOpen]=useState(false);
   useEffect(()=>{if(!composer)return;const show=Keyboard.addListener("keyboardDidShow",()=>setKeyboardOpen(true));const hide=Keyboard.addListener("keyboardDidHide",()=>setKeyboardOpen(false));return()=>{show.remove();hide.remove();};},[!!composer]);
   return <View style={styles.root}><SafeAreaView edges={["top"]} style={styles.safe}><View style={styles.header}>

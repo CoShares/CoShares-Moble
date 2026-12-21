@@ -6,6 +6,15 @@ import { SoloConversationDetailSchema } from "@contracts/v1";
 import { coachRequestBody, normalizeCoachReply } from "./coach";
 import {normalizeCircleSharedData} from "../../features/circle/normalize-shared-portfolio";
 import {sanitizeCircleDataPayload} from "../../features/circle/sanitize-circle-data";
+import {recordActivity,type ActivityAction,type ActivityEnvironmentType} from "../../services/activity";
+// Batch 10 Activity Ledger: meaningful mutations record once, here at the
+// shared API layer, after the server confirms the member action. Views are
+// recorded by screens via useActivityView. Money confirmations are
+// server-only and deliberately absent from this map.
+const INTERACTION_ACTIVITY:Record<string,ActivityAction>={feedPost:"post_created",feedComment:"comment_created",feedReact:"reaction_added",feedPollCreate:"poll_created",feedPollVote:"poll_voted",createIdea:"idea_shared",taskCreate:"task_created",taskComplete:"task_completed",taskMessage:"task_message_sent",meetingSave:"meeting_scheduled"};
+const CIRCLE_ACTIVITY:Record<string,ActivityAction>={inviteMember:"member_invited",approveRequest:"join_request_approved",setComparisonMode:"comparison_mode_changed",updatePrivacy:"privacy_switch_changed"};
+function recordMutation(action:ActivityAction|undefined,environmentType:ActivityEnvironmentType,environmentId?:string,details?:Record<string,string>){if(action)recordActivity({action,environmentType,environmentId,details});}
+async function withActivity<T>(work:Promise<T>,action:ActivityAction|undefined,environmentType:ActivityEnvironmentType,environmentId?:string,details?:Record<string,string>):Promise<T>{const result=await work;recordMutation(action,environmentType,environmentId,details);return result;}
 const {createAuthenticatedBase44Client}=base44Transport;
 
 async function invoke<T>(name: string, body: Record<string, unknown>, parse: (value: unknown) => T): Promise<T> {
@@ -212,17 +221,17 @@ export const base44Api: CoSharesApi = {
   billingStatus: () => invoke("mobileGetBilling", {apiVersion:"v1"}, v => BillingStatusSchema.parse(v)),
   verifyAppleTransaction: input => invoke("mobileManageBilling", {apiVersion:"v1",action:"verifyAppleTransaction",transaction:input}, v => AppleTransactionSyncSchema.parse(v)),
   accountDeletionStatus: () => invoke("mobileManageAccountDeletion", {apiVersion:"v1",action:"status"}, v => AccountDeletionStatusSchema.parse(v)),
-  manageAccountDeletion: input => invoke("mobileManageAccountDeletion", {apiVersion:"v1",...input}, v => AccountDeletionActionSchema.parse(v)),
+  manageAccountDeletion: input => withActivity(invoke("mobileManageAccountDeletion", {apiVersion:"v1",...input}, v => AccountDeletionActionSchema.parse(v)),input.action==="confirmDeletion"?"account_deletion_requested":undefined,"account"),
   portfolio: (ref: EnvironmentRef) => invoke("mobileEnvironmentRead", { apiVersion: "v1", operation: "portfolio", ref }, v => PortfolioDtoSchema.parse(v)),
   clubData,
-  manageClub: (environmentId:string,body) => invoke("mobileManageClub", {environmentId,clubId:environmentId,club_id:environmentId,...body}, v => ClubMutationSchema.parse(v)),
+  manageClub: (environmentId:string,body) => withActivity(invoke("mobileManageClub", {environmentId,clubId:environmentId,club_id:environmentId,...body}, v => ClubMutationSchema.parse(v)),body.action==="inviteMember"?"member_invited":body.action==="updateChecklistStep"?"settings_changed":undefined,"club",environmentId),
   circleData,
   circleSharedData,
-  manageCircle: (environmentId:string,body) => invoke("mobileManageCircle", {circle_id:environmentId,...body}, v => CircleMutationSchema.parse(v)),
+  manageCircle: (environmentId:string,body) => withActivity(invoke("mobileManageCircle", {circle_id:environmentId,...body}, v => CircleMutationSchema.parse(v)),CIRCLE_ACTIVITY[body.action],"circle",environmentId),
   interactionFeed: (ref,channel) => interactionRead(ref,"feed",{channel},v=>InteractionFeedSchema.parse(v)),
   interactionTasks: ref => interactionRead(ref,"tasks",{},v=>InteractionTasksSchema.parse(v)),
   interactionMeetings: ref => interactionRead(ref,"meetings",{},v=>InteractionMeetingsSchema.parse(v)),
-  manageInteraction: (ref,body) => {const fn=interactionFunction(ref);return invoke(fn.manage,{[fn.id]:ref.environmentId,...body},v=>InteractionMutationSchema.parse(v));},
+  manageInteraction: (ref,body) => {const fn=interactionFunction(ref);return withActivity(invoke(fn.manage,{[fn.id]:ref.environmentId,...body},v=>InteractionMutationSchema.parse(v)),INTERACTION_ACTIVITY[body.action],ref.environment,ref.environmentId,typeof body.channel==="string"?{channel:body.channel}:undefined);},
   uploadInteractionPhoto,
   resolveInteractionPhoto,
   // Batch 9 API audit: Solo goes through mobileStartSoloBrokerage, which
@@ -232,7 +241,7 @@ export const base44Api: CoSharesApi = {
   // send the same returnUrl field so the server can apply that pattern.
   // Until Base44 confirms brokerageConnect translates it, Club connect
   // remains unverified (see audit prompt for a mobileStartClubBrokerage).
-  startClubBrokerage: (environmentId:string,brokerageId:string) => invoke("brokerageConnect", {club_id:environmentId,broker_id:brokerageId,returnUrl:"coshares://flow/callback",redirect_url:"coshares://flow/callback"}, brokerageAction),
+  startClubBrokerage: (environmentId:string,brokerageId:string) => withActivity(invoke("brokerageConnect", {club_id:environmentId,broker_id:brokerageId,returnUrl:"coshares://flow/callback",redirect_url:"coshares://flow/callback"}, brokerageAction),"brokerage_connect_started","club",environmentId),
   syncClubBrokerage: async (environmentId:string) => {
     const raw=await clubRead(environmentId,"overview",{limit:1}) as any;
     const source=String(raw?.brokerage?.activeSource??"").toLowerCase();
@@ -243,7 +252,7 @@ export const base44Api: CoSharesApi = {
   soloOverview: () => invoke("mobileGetSoloOverview", {}, v => SoloOverviewSchema.parse(v)),
   soloPortfolio: (body:Record<string,unknown>={}) => invoke("mobileGetSoloPortfolio", body, v => SoloPortfolioSchema.parse(v)),
   soloBrokerage: () => invoke("mobileGetSoloBrokerage", {}, v => SoloBrokerageDetailSchema.parse(v)),
-  startSoloBrokerage: (brokerageId:string) => invoke("mobileStartSoloBrokerage", {brokerageId,returnUrl:"coshares://flow/callback"}, v => SoloBrokerageActionSchema.parse(v)),
+  startSoloBrokerage: (brokerageId:string) => withActivity(invoke("mobileStartSoloBrokerage", {brokerageId,returnUrl:"coshares://flow/callback"}, v => SoloBrokerageActionSchema.parse(v)),"brokerage_connect_started","solo"),
   // Discover the providers from shared connection state, then invoke the same
   // provider sync functions used by web. Native performs no provider work.
   syncSoloBrokerage: async () => {
@@ -260,8 +269,8 @@ export const base44Api: CoSharesApi = {
     if(failures.length)return {success:false,status:"partial",message:results.length?`Sync finished for ${results.length} of ${routes.length} providers. Retry to finish the rest.`:"Brokerage sync failed. Please retry.",lastSynced};
     return {success:true,status:"completed",message:"Brokerage sync completed successfully.",lastSynced};
   },
-  updateSoloBrokerageAccounts: (brokerageId:string,accountIds:string[]) => invoke("mobileUpdateSoloBrokerageAccounts", {brokerageId,accountIds}, v => SoloBrokerageActionSchema.parse(v)),
-  manageSoloBrokerage: (brokerageId:string,action:"reconnect"|"disconnect") => invoke("mobileManageSoloBrokerage", {brokerageId,action}, v => SoloBrokerageActionSchema.parse(v)),
+  updateSoloBrokerageAccounts: (brokerageId:string,accountIds:string[]) => withActivity(invoke("mobileUpdateSoloBrokerageAccounts", {brokerageId,accountIds}, v => SoloBrokerageActionSchema.parse(v)),"participating_accounts_changed","solo"),
+  manageSoloBrokerage: (brokerageId:string,action:"reconnect"|"disconnect") => withActivity(invoke("mobileManageSoloBrokerage", {brokerageId,action}, v => SoloBrokerageActionSchema.parse(v)),action==="disconnect"?"brokerage_disconnect_requested":"brokerage_connect_started","solo"),
   soloActivity: (body:Record<string,unknown>={}) => invoke("mobileGetSoloActivity", body, v => SoloActivitySchema.parse(v)),
   soloInvest: (body:Record<string,unknown>={}) => invoke("mobileGetSoloInvest", body, v => SoloInvestSchema.parse(v)),
   soloReports: (body:Record<string,unknown>={}) => invoke("mobileGetSoloReports", body, v => SoloReportsSchema.parse(v)),
@@ -288,7 +297,7 @@ export const base44Api: CoSharesApi = {
     const active=<T extends Record<string,unknown>>(rows:T[])=>activeSource?rows.filter(row=>row.data_source===activeSource):rows;
     return {snapshots:active(snapshots),activities:active(activities),holdings:active(holdings),balances:active(balances),documents};
   }),
-  updateSoloProfile: (body:Record<string,unknown>) => invoke("mobileUpdateSoloProfile", body, v => SoloMutationResponseSchema.parse(v)),
+  updateSoloProfile: (body:Record<string,unknown>) => withActivity(invoke("mobileUpdateSoloProfile", body, v => SoloMutationResponseSchema.parse(v)),"settings_changed","account"),
   saveSoloOpportunity: (body:Record<string,unknown>) => invoke("mobileSaveSoloOpportunity", body, v => SoloMutationResponseSchema.parse(v)),
   saveSoloThesis: (body:Record<string,unknown>) => invoke("mobileSaveSoloThesis", body, v => SoloMutationResponseSchema.parse(v)),
   archiveSoloOpportunity: (soloProfileId:string,opportunityId:string) => invoke("mobileSaveSoloOpportunity", {soloProfileId,opportunityId,action:"delete"}, v => SoloMutationResponseSchema.parse(v)),
@@ -308,18 +317,19 @@ export const base44Api: CoSharesApi = {
     const records=await client.entities.SocialSavedItem.filter({user_id:user.id},"-saved_at",500);
     return records.map(savedItem);
   }),
-  saveSocialContent:(contentId:string)=>socialClient(async client=>{
+  saveSocialContent:(contentId:string)=>withActivity(socialClient(async client=>{
     const user=await client.auth.me();
     const existing=await client.entities.SocialSavedItem.filter({user_id:user.id,content_id:contentId},"-saved_at",50);
     if(existing.length)return savedItem(existing[0]);
     return savedItem(await client.entities.SocialSavedItem.create({user_id:user.id,content_id:contentId,saved_at:new Date().toISOString()}));
-  }),
-  unsaveSocialContent:(contentId:string)=>socialClient(async client=>{
+  }),"article_saved","social"),
+
+  unsaveSocialContent:(contentId:string)=>withActivity(socialClient(async client=>{
     const user=await client.auth.me();
     const existing=await client.entities.SocialSavedItem.filter({user_id:user.id,content_id:contentId},"-saved_at",50);
     await Promise.all(existing.map(record=>client.entities.SocialSavedItem.delete(record.id)));
     return SocialSavedItemSchema.parse({id:`deleted-${contentId}`,contentId,savedAt:new Date().toISOString()});
-  }),
+  }),"article_unsaved","social"),
   socialReactions:(contentId:string)=>socialClient(async client=>{const user=await client.auth.me();const records=await client.entities.SocialContentReaction.filter({content_id:contentId},"-reacted_at",500);return reactionSummary(contentId,user.id,records);}),
-  setSocialReaction:(contentId,reaction)=>socialClient(async client=>{const user=await client.auth.me();const current=await client.entities.SocialContentReaction.filter({content_id:contentId},"-reacted_at",500);const mine=current.filter(record=>record.user_id===user.id);await Promise.all(mine.map(record=>client.entities.SocialContentReaction.delete(record.id)));if(reaction)await client.entities.SocialContentReaction.create({content_id:contentId,user_id:user.id,reaction_type:reaction,reacted_at:new Date().toISOString()});const updated=await client.entities.SocialContentReaction.filter({content_id:contentId},"-reacted_at",500);return reactionSummary(contentId,user.id,updated);}),
+  setSocialReaction:(contentId,reaction)=>withActivity(socialClient(async client=>{const user=await client.auth.me();const current=await client.entities.SocialContentReaction.filter({content_id:contentId},"-reacted_at",500);const mine=current.filter(record=>record.user_id===user.id);await Promise.all(mine.map(record=>client.entities.SocialContentReaction.delete(record.id)));if(reaction)await client.entities.SocialContentReaction.create({content_id:contentId,user_id:user.id,reaction_type:reaction,reacted_at:new Date().toISOString()});const updated=await client.entities.SocialContentReaction.filter({content_id:contentId},"-reacted_at",500);return reactionSummary(contentId,user.id,updated);}),reaction?"article_reaction_added":undefined,"social"),
 };

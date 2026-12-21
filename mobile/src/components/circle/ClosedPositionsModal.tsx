@@ -1,6 +1,7 @@
 import {useMemo,useState} from "react";
 import {FlatList,Modal,Pressable,StyleSheet,Text,TextInput,View} from "react-native";
-import {SafeAreaView} from "react-native-safe-area-context";
+import {SafeAreaView,useSafeAreaInsets} from "react-native-safe-area-context";
+import {useActivityView} from "@/services/useActivityView";
 import {CLOSED_DATE_PRESETS,CLOSED_FILTER_LADDER,CLOSED_SORTS,closedFiltersActive,closedPositionCounts,closedPositionMembers,filterClosedPositions,resetClosedFilters,type CircleClosedPosition,type ClosedFilterSection,type ClosedFilterState} from "@/features/circle/closed-positions";
 import {colors,spacing} from "@/theme/tokens";
 
@@ -19,6 +20,13 @@ const dateLabel=(value:string|null|undefined)=>{if(!value)return "";const date=n
 // header so it scrolls away while browsing; title counts and search stay
 // pinned above the list.
 export function ClosedPositionsModal({visible,rows,close}:{visible:boolean;rows:CircleClosedPosition[];close:()=>void}){
+ // Batch 10 fix 1: a fullScreen Modal can report zero top inset on its
+ // first presentation, which put the exit button behind the battery icon
+ // (Derrick, Dec 21). Read insets from the provider (outside the modal,
+ // always correct) and floor the top padding so the header clears the
+ // status bar on every open, inset or not.
+ const insets=useSafeAreaInsets();
+ useActivityView(visible?{action:"closed_positions_viewed",environmentType:"circle"}:null);
  const [filters,setFilters]=useState<ClosedFilterState>(resetClosedFilters);
  const patch=(next:Partial<ClosedFilterState>)=>setFilters(current=>({...current,...next}));
  const reset=()=>setFilters(resetClosedFilters());
@@ -34,7 +42,7 @@ export function ClosedPositionsModal({visible,rows,close}:{visible:boolean;rows:
   if(section==="date")return CLOSED_DATE_PRESETS.map(item=>chip(item.label,filters.preset===item.id,()=>patch({preset:item.id})));
   return CLOSED_SORTS.map(item=>chip(item.label,filters.sort===item.id,()=>patch({sort:item.id})));
  };
- return <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={close}><SafeAreaView style={s.safe}>
+ return <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={close}><SafeAreaView edges={["left","right","bottom"]} style={[s.safe,{paddingTop:Math.max(insets.top,54)}]}>
   <View style={s.header}><View style={{flex:1}}><Text style={s.eye}>SHARED CLOSED POSITIONS</Text><Text style={s.title}>{counts.total} of {allCounts.total} positions</Text><Text style={s.sub}>{counts.winners} winners · {counts.losers} losers{counts.unclassified?` · ${counts.unclassified} without shared gain/loss`:""}</Text><View style={s.rule}/></View><Pressable accessibilityLabel="Close closed positions" onPress={close} style={s.close}><Text style={s.closeText}>×</Text></Pressable></View>
   <TextInput accessibilityLabel="Search closed positions by ticker" value={filters.query} onChangeText={query=>patch({query})} autoCapitalize="characters" placeholder="Search ticker or member" placeholderTextColor={colors.muted} style={s.search}/>
   <FlatList data={filtered} keyExtractor={(item,index)=>`${item.member_id}-${item.position_key}-${index}`} initialNumToRender={15} maxToRenderPerBatch={20} windowSize={9} removeClippedSubviews contentContainerStyle={s.list}

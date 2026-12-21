@@ -5,19 +5,22 @@ import { FlatList, Image, Modal, Pressable, RefreshControl, ScrollView, StyleShe
 import type { NetworkMember } from "@contracts/v1";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { EnvironmentDirectorySheet } from "@/components/dashboard/EnvironmentDirectorySheet";
+import { NetworkSheet, type InviteEnvironment } from "@/components/dashboard/NetworkSheet";
 import { AppHeader } from "@/components/navigation/AppHeader";
 import { cosharesApi as mobileApi } from "@/services/api";
 import { restoreSession } from "@/services/auth";
 import { dashboardEnvironmentAction, DashboardEnvironment, DashboardSheet } from "@/navigation/dashboard";
 import { combineDashboardValues, dashboardCount, dashboardGreeting, formatDashboardCurrency } from "@/presentation/dashboard";
 import { colors, spacing } from "@/theme/tokens";
+import { useActivityView } from "@/services/useActivityView";
 
 function Metric({ label, value, hint, accent = colors.lime }: { label: string; value: string; hint: string; accent?: string }) {
   return <><Text style={styles.metricLabel}>{label}</Text><Text style={[styles.metricValue, { color: accent }]}>{value}</Text><Text style={styles.metricHint}>{hint}</Text></>;
 }
 
-function DetailSheet({ sheet, close, totalValue, soloValue, clubValue, networkSize, networkMembers }: { sheet: DashboardSheet | null; close: () => void; totalValue?: number; soloValue?: number; clubValue?: number; networkSize?: number; networkMembers?: NetworkMember[] }) {
+function DetailSheet({ sheet, close, totalValue, soloValue, clubValue, networkSize, networkMembers, inviteEnvironments }: { sheet: DashboardSheet | null; close: () => void; totalValue?: number; soloValue?: number; clubValue?: number; networkSize?: number; networkMembers?: NetworkMember[]; inviteEnvironments?: InviteEnvironment[] }) {
   const network = sheet === "network";
+  if (network) return <NetworkSheet visible close={close} networkSize={networkSize} members={networkMembers ?? []} environments={inviteEnvironments ?? []} />;
   return <Modal visible={sheet !== null} transparent animationType="fade" onRequestClose={close} statusBarTranslucent><View style={styles.overlay}><Pressable accessibilityLabel="Close" style={styles.backdrop} onPress={close}/><SafeAreaView edges={["bottom"]} style={styles.sheetSafe}><View style={styles.sheet}><View style={styles.handle} /><Text style={styles.sheetEyebrow}>{network ? "YOUR NETWORK" : "PORTFOLIO OVERVIEW"}</Text><Text style={styles.sheetTitle}>{network ? `${networkSize ?? "…"} connections` : formatDashboardCurrency(totalValue)}</Text><Text style={styles.sheetCopy}>{network ? "Unique CoShares members who share at least one active Club or Circle with you." : "Your Solo value and your ownership-weighted share across active investment clubs."}</Text>{network ? (networkMembers?.length ? <FlatList style={styles.networkList} data={networkMembers} keyExtractor={(member,index)=>member.id||`${member.name}-${index}`} showsVerticalScrollIndicator={false} nestedScrollEnabled keyboardShouldPersistTaps="handled" initialNumToRender={12} windowSize={7} renderItem={({item:member})=><View style={styles.networkRow}>{member.avatarUrl?<Image source={{uri:member.avatarUrl,cache:"force-cache"}} style={styles.networkAvatar}/>:<View style={styles.networkAvatarFallback}><Text style={styles.networkInitial}>{member.name.trim().charAt(0).toUpperCase()||"C"}</Text></View>}<View style={styles.networkRowBody}><Text style={styles.networkName}>{member.name}</Text>{member.sharedGroups.length?<Text style={styles.networkMeta}>{member.sharedGroups.join(" · ")}</Text>:null}{member.contactConsented&&member.contactEmail?<Text style={styles.networkContact}>{member.contactEmail}</Text>:null}{member.contactConsented&&member.contactPhone?<Text style={styles.networkContact}>{member.contactPhone}</Text>:null}</View></View>}/> : <View style={styles.networkEmpty}><Text style={styles.networkEmptyTitle}>{networkSize?`${networkSize} connections`:"No connections yet"}</Text><Text style={styles.networkEmptyCopy}>The member list is coming soon. Contact information will show here only for members who agree to share it.</Text></View>) : <View style={styles.breakdown}><View style={styles.breakdownRow}><Text style={styles.breakdownLabel}>My Portfolio</Text><Text style={styles.breakdownValue}>{formatDashboardCurrency(soloValue)}</Text></View><View style={styles.breakdownRule} /><View style={styles.breakdownRow}><Text style={styles.breakdownLabel}>My Club shares</Text><Text style={styles.breakdownValue}>{formatDashboardCurrency(clubValue)}</Text></View></View>}<Text style={styles.sheetNote}>Calculated from your current CoShares records</Text></View></SafeAreaView></View></Modal>;
 }
 
@@ -27,6 +30,7 @@ function WebOnlySheet({ kind, close }: { kind: "communities" | "organizations" |
 }
 
 export default function Dashboard() {
+  useActivityView({action:"dashboard_viewed",environmentType:"account"});
   const [sheet, setSheet] = useState<DashboardSheet | null>(null);
   const identity = useQuery({ queryKey: ["session", "current-user"], queryFn: restoreSession, staleTime: 60_000 });
   const dashboard = useQuery({ queryKey: ["v1", identity.data?.id, "dashboard"], queryFn: mobileApi.dashboard, enabled: Boolean(identity.data?.id), retry: 2, staleTime: 120_000 });
@@ -72,7 +76,7 @@ export default function Dashboard() {
     <Text style={styles.portfolioSection}>Your private space</Text>
     <Pressable accessibilityRole="button" onPress={() => openEnvironment("solo")} style={({ pressed }) => [styles.portfolioCard, pressed && styles.pressed]}><View style={styles.portfolioTop}><View><Text style={styles.portfolioEyebrow}>MY PORTFOLIO</Text><Text style={styles.portfolioTitle}>Solo investing</Text></View><Text style={styles.portfolioArrow}>↗</Text></View><Text style={styles.portfolioValue}>{formatDashboardCurrency(soloValue)}</Text><Text style={styles.portfolioHint}>{data?.soloHasConnection === false ? "Connect a brokerage account on CoShares web to see live value" : "Open your personal portfolio environment"}</Text><View style={styles.portfolioRule} /></Pressable>
   </ScrollView>
-  <DetailSheet sheet={sheet === "total-value" || sheet === "network" ? sheet : null} close={() => setSheet(null)} totalValue={totalValue} soloValue={soloValue} clubValue={clubValue} networkSize={networkSize} networkMembers={data?.networkMembers} />
+  <DetailSheet sheet={sheet === "total-value" || sheet === "network" ? sheet : null} close={() => setSheet(null)} totalValue={totalValue} soloValue={soloValue} clubValue={clubValue} networkSize={networkSize} networkMembers={data?.networkMembers} inviteEnvironments={[...circles.map(item=>({id:item.id,name:item.displayName,role:item.role,kind:"circle" as const})),...clubs.map(item=>({id:item.id,name:item.displayName,role:item.role,kind:"club" as const}))]} />
   <EnvironmentDirectorySheet kind="clubs" visible={sheet === "clubs"} close={() => setSheet(null)} loading={loading} items={clubs} select={item => { setSheet(null); router.push(`/environment/club/${encodeURIComponent(item.id)}` as never); }} />
   <EnvironmentDirectorySheet kind="circles" visible={sheet === "circles"} close={() => setSheet(null)} loading={loading} items={circles} select={item => { setSheet(null); router.push(`/environment/circle/${encodeURIComponent(item.id)}` as never); }} />
   <WebOnlySheet kind={sheet === "communities" || sheet === "organizations" ? sheet : null} close={() => setSheet(null)} />

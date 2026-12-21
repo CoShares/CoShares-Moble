@@ -10,13 +10,14 @@ describe("Batch 3 network members contract",()=>{
  it("defaults to an empty list when Base44 returns count only",()=>{
   expect(DashboardResponseSchema.parse(dashboardBase).networkMembers).toEqual([]);
  });
- it("accepts snake_case members and strips contact without consent",()=>{
+ it("accepts snake_case members, shows email for quick-adds, strips phone without consent",()=>{
   const parsed=DashboardResponseSchema.parse({...dashboardBase,network_members:[
    {user_id:"a",display_name:"Ada",profile_picture:"https://example.com/a.png",shared_groups:[{name:"Circle One"}],"contact_email":"ada@example.com",contact_consented:true},
    {user_id:"b",display_name:"Ben",shared_circle:"Circle One",contact_email:"ben@example.com",contact_phone:"555-0100"},
   ]});
   expect(parsed.networkMembers[0]).toMatchObject({name:"Ada",avatarUrl:"https://example.com/a.png",sharedGroups:["Circle One"],contactEmail:"ada@example.com"});
-  expect(parsed.networkMembers[1].contactEmail).toBeNull();
+  // Batch 10 (Derrick, Dec 21): emails shown in Network quick-adds.
+  expect(parsed.networkMembers[1].contactEmail).toBe("ben@example.com");
   expect(parsed.networkMembers[1].contactPhone).toBeNull();
   expect(parsed.networkMembers[1].sharedGroups).toEqual(["Circle One"]);
  });
@@ -62,7 +63,10 @@ describe("Batch 3 settings rows work or say so plainly",()=>{
  it("network sheet replaces placeholder with member list and honest empty state",()=>{
   const dashboard=read("app/(tabs)/index.tsx");
   expect(dashboard).not.toContain("sheetPlaceholder");
-  expect(dashboard).toContain("member list is coming soon");
-  expect(dashboard).toContain("member.contactConsented&&member.contactEmail");
+  // Batch 10: searchable quick-add sheet replaces the inline list.
+  expect(dashboard).toContain("NetworkSheet");
+  const sheet=read("src/components/dashboard/NetworkSheet.tsx");
+  expect(sheet).toContain("Invite to");
+  expect(sheet).toContain("member.contactEmail");
  });
 });
