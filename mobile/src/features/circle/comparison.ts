@@ -11,6 +11,7 @@ export type CircleComparisonRow={
  member_privacy_authorized?:boolean;
  privacy_authorized?:boolean;
  privacy_categories?:{performance:boolean};
+ total_value?:number|null;cost_basis?:number|null;gain_loss?:number|null;
 };
 
 export function circleComparisonMode(value:unknown):CircleComparisonMode{
@@ -51,12 +52,36 @@ export function groupComparisonAuthorized(row:CircleComparisonRow){
 // admin-denied rows are excluded from all three (Batch 6; previously the
 // average counted rows the ranking excluded, overstating the denominator).
 function sharingRows<T extends CircleComparisonRow>(rows:T[]):T[]{
+ // Dedupe by member id AND email: the same member under a membership id
+ // and a user id must never enter the numerator/denominator twice.
  const seen=new Set<string>(),result:T[]=[];
  for(const row of rows){
-  if(!sharingPerformance(row)||row.admin_comparison_allowed===false||seen.has(row.member_id))continue;
-  seen.add(row.member_id);result.push(row);
+  const email=row.member_email?.trim().toLowerCase();
+  if(!sharingPerformance(row)||row.admin_comparison_allowed===false||seen.has(row.member_id)||(email&&seen.has(email)))continue;
+  seen.add(row.member_id);if(email)seen.add(email);result.push(row);
  }
  return result;
+}
+
+// Batch 9 fix 4: an interim getCircleSharedData payload can carry sharing
+// rows whose Performance (%) is an uncomputed 0 placeholder (Derrick:
+// own +14.37%, average +4.79% = 14.37/3, so the other two sharing rows
+// summed to exactly zero; reload gave the true +9.88%). A sharing 0% is
+// only trusted when corroborated (gain $0 with value == cost). An
+// uncorroborated or internally inconsistent 0% marks the whole payload
+// partial: it is re-read for confirmation and never replaces verified
+// data, so the card holds the last verified average or its loading state
+// instead of rendering an interim wrong average. A genuine 0% that is
+// stable across the confirmation reads is accepted (performance_confirmed).
+export function isPlaceholderPerformanceRow(row:CircleComparisonRow){
+ if(!sharingPerformance(row)||row.gain_loss_pct!==0)return false;
+ const gain=row.gain_loss,total=row.total_value,cost=row.cost_basis;
+ if(typeof gain==="number"&&gain!==0)return true;
+ if(typeof total==="number"&&typeof cost==="number")return total!==cost;
+ return gain==null&&total==null&&cost==null;
+}
+export function hasPlaceholderPerformanceRows(rows:CircleComparisonRow[]){
+ return rows.some(isPlaceholderPerformanceRow);
 }
 
 // Benchmark = simple average of Performance (%) across members who share

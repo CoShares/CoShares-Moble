@@ -1,5 +1,5 @@
 import {Image,Pressable,StyleSheet,Text,View} from "react-native";
-import {useState} from "react";
+import {useEffect,useState} from "react";
 import type {SocialContentItem} from "../../models";
 import {contentLabels,formatSocialDate} from "../../features/social/presentation";
 import {colors} from "../../theme/tokens";
@@ -13,9 +13,10 @@ export function SocialCard({item,saved,busy,onOpen,onToggleSave}:{item:SocialCon
  const identity=useQuery({queryKey:["session","current-user"],queryFn:restoreSession,staleTime:60_000});
  const poll=item.contentType==="community_poll";
  const [imageFailed,setImageFailed]=useState(false),[viewer,setViewer]=useState<ViewerState>(closePhoto());
+ useEffect(()=>{if(item.imageUrl)void Image.prefetch(item.imageUrl).catch(()=>undefined);},[item.imageUrl]);
  return <><Pressable accessibilityRole="button" accessibilityLabel={`Open ${item.title}`} onPress={onOpen} style={({pressed})=>[s.card,pressed&&s.pressed]}>
   <View style={s.top}><View style={s.badge}><Text style={s.badgeText}>{contentLabels[item.contentType].toUpperCase()}</Text></View>{item.ticker?<Text style={s.ticker}>{item.ticker}</Text>:null}<Text style={s.date}>{formatSocialDate(item.publishedAt)}</Text></View>
-  {item.imageUrl&&!imageFailed?<Pressable accessibilityRole="imagebutton" accessibilityLabel={`Image for ${item.title}. Tap to view full screen`} onPress={event=>{event.stopPropagation();setViewer(openPhoto(item.imageUrl!,`Image for ${item.title}`));}}><Image source={{uri:item.imageUrl,cache:"force-cache"}} onError={()=>setImageFailed(true)} resizeMode="cover" accessibilityLabel={`Image for ${item.title}`} style={s.image}/></Pressable>:null}
+  {item.imageUrl&&!imageFailed?<Pressable accessibilityRole="imagebutton" accessibilityLabel={`Image for ${item.title}. Tap to view full screen`} hitSlop={8} pressRetentionOffset={28} onPress={event=>{event.stopPropagation();setViewer(openPhoto(item.imageUrl!,`Image for ${item.title}`));}}><Image source={{uri:item.imageUrl,cache:"force-cache"}} onError={()=>setImageFailed(true)} resizeMode="cover" accessibilityLabel={`Image for ${item.title}`} style={s.image}/></Pressable>:null}
   <Text style={s.title}>{item.title}</Text><Text numberOfLines={3} style={s.preview}>{item.feedPreview}</Text>
   {poll&&item.pollOptions.length?<View style={s.poll}>{item.pollOptions.slice(0,4).map(option=><View key={option} style={s.option}><Text numberOfLines={1} style={s.optionText}>{option}</Text></View>)}<Text style={s.pollNote}>Open to view this community poll</Text></View>:null}{identity.data?<ReactionBar contentId={item.id} userId={identity.data.id}/>:null}
   <View style={s.actions}><Text style={s.read}>Read article  →</Text><Pressable accessibilityRole="button" accessibilityLabel={saved?"Remove from saved":"Save article"} disabled={busy} hitSlop={12} onPress={event=>{event.stopPropagation();onToggleSave();}} style={s.save}><Text style={[s.saveText,saved&&s.saved]}>{busy?"…":saved?"Saved  ◆":"Save  ◇"}</Text></Pressable></View>

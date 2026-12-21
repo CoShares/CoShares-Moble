@@ -225,7 +225,14 @@ export const base44Api: CoSharesApi = {
   manageInteraction: (ref,body) => {const fn=interactionFunction(ref);return invoke(fn.manage,{[fn.id]:ref.environmentId,...body},v=>InteractionMutationSchema.parse(v));},
   uploadInteractionPhoto,
   resolveInteractionPhoto,
-  startClubBrokerage: (environmentId:string,brokerageId:string) => invoke("brokerageConnect", {club_id:environmentId,broker_id:brokerageId,redirect_url:"coshares://flow/callback"}, brokerageAction),
+  // Batch 9 API audit: Solo goes through mobileStartSoloBrokerage, which
+  // supplies the HTTPS /mobile/brokerage-callback route to SnapTrade and
+  // ConnectTrade and keeps coshares://flow/callback as the allowlisted
+  // native return. Club still calls the web brokerageConnect directly;
+  // send the same returnUrl field so the server can apply that pattern.
+  // Until Base44 confirms brokerageConnect translates it, Club connect
+  // remains unverified (see audit prompt for a mobileStartClubBrokerage).
+  startClubBrokerage: (environmentId:string,brokerageId:string) => invoke("brokerageConnect", {club_id:environmentId,broker_id:brokerageId,returnUrl:"coshares://flow/callback",redirect_url:"coshares://flow/callback"}, brokerageAction),
   syncClubBrokerage: async (environmentId:string) => {
     const raw=await clubRead(environmentId,"overview",{limit:1}) as any;
     const source=String(raw?.brokerage?.activeSource??"").toLowerCase();
@@ -245,10 +252,13 @@ export const base44Api: CoSharesApi = {
     if(!providers.size&&detail.eligibility.activeSource)providers.add(detail.eligibility.activeSource.toLowerCase());
     const routes=[...(providers.has("snaptrade")?["snaptradeSyncPortfolio"]:[]),...(providers.has("connecttrade")?["connecttradeSync"]:[])];
     if(!routes.length)throw new Error("No connected brokerage is available to sync.");
-    const results=await Promise.all(routes.map(name=>invoke(name,{club_id},v=>SoloBrokerageActionSchema.parse(v))));
-    const failed=results.find(result=>!result.success);
-    if(failed)return failed;
-    return {success:true,status:"completed",message:"Brokerage sync completed successfully.",lastSynced:results.map(result=>result.lastSynced).filter((value):value is string=>!!value).sort().at(-1)||null};
+// Batch 9 API audit: one provider failing must not hide that the
+    // other synced (Promise.all rejected and reported only the error).
+    const settled=await Promise.allSettled(routes.map(name=>invoke(name,{club_id},v=>SoloBrokerageActionSchema.parse(v))));
+    const results=settled.flatMap(item=>item.status==="fulfilled"?[item.value]:[]),failures=settled.filter(item=>item.status==="rejected"||!item.value.success);
+    const lastSynced=results.map(result=>result.lastSynced).filter((value):value is string=>!!value).sort().at(-1)||null;
+    if(failures.length)return {success:false,status:"partial",message:results.length?`Sync finished for ${results.length} of ${routes.length} providers. Retry to finish the rest.`:"Brokerage sync failed. Please retry.",lastSynced};
+    return {success:true,status:"completed",message:"Brokerage sync completed successfully.",lastSynced};
   },
   updateSoloBrokerageAccounts: (brokerageId:string,accountIds:string[]) => invoke("mobileUpdateSoloBrokerageAccounts", {brokerageId,accountIds}, v => SoloBrokerageActionSchema.parse(v)),
   manageSoloBrokerage: (brokerageId:string,action:"reconnect"|"disconnect") => invoke("mobileManageSoloBrokerage", {brokerageId,action}, v => SoloBrokerageActionSchema.parse(v)),
@@ -268,7 +278,9 @@ export const base44Api: CoSharesApi = {
       client.entities.PortfolioHolding.filter({club_id:solo_profile_id},"-snapshot_date",5000),
       client.entities.PortfolioBalance.filter({club_id:solo_profile_id},"-snapshot_date",5000),
       client.entities.ClubDocument.filter({club_id:solo_profile_id},"-created_date",500).catch(()=>[]),
-      client.entities.ClubSettings.filter({club_id:solo_profile_id},"-created_date",10).catch(()=>[]),
+      // No silent catch: settings carry active_brokerage_source, and
+      // swallowing its failure would mix both providers' rows.
+      client.entities.ClubSettings.filter({club_id:solo_profile_id},"-created_date",10),
       client.entities.PortfolioSnapshot.filter({owner_ref:solo_profile_id},"-snapshot_date",5000).catch(()=>[]),
     ]);
     const sourceMap:Record<string,string>={snaptrade:"snaptrade_sync",statement_upload:"statement_upload",connecttrade:"connecttrade_sync"};

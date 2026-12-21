@@ -1,3 +1,4 @@
+import {hasPlaceholderPerformanceRows} from "../features/circle/comparison";
 type RecordLike=Record<string,any>;
 
 function object(value:unknown):RecordLike|undefined{return value&&typeof value==="object"&&!Array.isArray(value)?value as RecordLike:undefined;}
@@ -35,7 +36,12 @@ function circleSharedDataState(value:unknown){
  const root=object(value);
  if(!root||root.section!=="shared_data"||!SHARED_ARRAYS.every(key=>Array.isArray(root[key])))return undefined;
  const populated=SHARED_ARRAYS.some(key=>root[key].length>0)||(typeof root.performance_rows_received==="number"&&root.performance_rows_received>0);
- return {populated};
+ // Batch 9 fix 4: a partial payload (sharing rows with uncomputed 0%
+ // placeholders) is not verified data. It retries inside the load and
+ // never overwrites a verified snapshot; only a payload confirmed stable
+ // across the re-reads (performance_confirmed) may land.
+ const partial=root.performance_confirmed!==true&&hasPlaceholderPerformanceRows(root.sharedPerformance);
+ return {populated:populated&&!partial};
 }
 function circleOverviewState(value:unknown){
  const root=object(value);

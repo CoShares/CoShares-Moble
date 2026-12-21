@@ -138,7 +138,8 @@ describe("Batch 8 feed wiring", () => {
   });
   it("viewer is RN-core gestures with an accessible close button", () => {
     const viewer = read("src/components/feed/PhotoViewer.tsx");
-    expect(viewer).toContain("PanResponder");
+    // Batch 9: raw touch tracking replaced PanResponder (pinch hand-off).
+    expect(viewer).toContain("onResponderTerminationRequest");
     expect(viewer).toContain('accessibilityLabel="Close photo"');
     expect(viewer).toContain("onRequestClose");
     expect(viewer).not.toContain("from \"react-native-gesture-handler\"");

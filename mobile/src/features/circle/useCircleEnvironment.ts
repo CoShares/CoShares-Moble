@@ -36,7 +36,13 @@ export function useCircleEnvironment(environmentId:string){
  // loader, gated on device by each member's ledger switches. Never fall
  // back to generic portfolio/transaction sections: those shapes do not
  // prove account selection or effective per-category/per-field privacy.
- const sharedData=useQuery({queryKey:circleQueryKey(userId,environmentId,"shared-data"),queryFn:()=>ledgerRead(()=>cosharesApi.circleSharedData(environmentId,{id:userId,email:identity.data?.email})),enabled,retry,...LEDGER_FRESH});
+ // Confirmation reads (Batch 9 fix 4): ledgerRead re-reads while the
+ // payload is an empty shell or carries placeholder 0% performance rows,
+ // and React Query keeps the last verified data on screen meanwhile. A
+ // payload still partial after every re-read is stable, so it is marked
+ // confirmed and accepted instead of held forever.
+ const sharedRead=async()=>{const value=await ledgerRead(()=>cosharesApi.circleSharedData(environmentId,{id:userId,email:identity.data?.email}));return isCircleEmptyShell(value)?{...value,performance_confirmed:true}:value;};
+ const sharedData=useQuery({queryKey:circleQueryKey(userId,environmentId,"shared-data"),queryFn:sharedRead,enabled,retry,...LEDGER_FRESH});
  const ideas=useQuery({queryKey:circleQueryKey(userId,environmentId,"ideas"),queryFn:()=>cosharesApi.circleData(environmentId,"ideas"),enabled,retry});
  const watchlists=useQuery({queryKey:circleQueryKey(userId,environmentId,"watchlists"),queryFn:()=>cosharesApi.circleData(environmentId,"watchlists"),enabled,retry});
  // The unused activity/reports sections are no longer fetched: reports are

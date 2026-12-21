@@ -24,6 +24,9 @@ export type CoachRequest = {
   allowedReportIds?: string[];
   reportAccess?: "authorized_read_only";
   directLedgerAccess?: false;
+  /** One key per send attempt; a retry of the same send reuses it so the
+   * server can dedupe the credit charge instead of charging twice. */
+  clientRequestId?: string;
 };
 export type CoachReply = {
   content: string;

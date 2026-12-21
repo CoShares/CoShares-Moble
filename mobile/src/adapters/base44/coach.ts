@@ -26,6 +26,7 @@ export function coachRequestBody(input: CoachRequest) {
     ...(input.reportAccess?{report_access:input.reportAccess}:{}),
     ...(input.directLedgerAccess===false?{direct_ledger_access:false}:{}),
     generate_title: !input.conversationId,
+    ...(input.clientRequestId?{client_request_id:input.clientRequestId}:{}),
   };
 }
 // Web consumes the answer and treats all other fields as optional metadata.

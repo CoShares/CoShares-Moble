@@ -11,7 +11,7 @@ describe("shared Solo AI service",()=>{
  beforeEach(()=>{vi.clearAllMocks();transport.invoke.mockResolvedValue({data:reply});});
  it("calls the existing web route once, with only the new prompt and chosen controls",async()=>{
   expect(await aiService.submitSoloPrompt(request)).toEqual({content:reply.response,conversationId:reply.conversation_id,persistence:"saved",modelId:reply.model,creditSource:"personal",creditsUsed:8,creditsRefunded:7,balance:42,dataUsed:[],completenessNote:null,memoryExtracted:false});
-  expect(transport.invoke).toHaveBeenCalledExactlyOnceWith("aiCoachRun",{club_id:"solo-fixture",conversation_id:"conversation-fixture",messages:[{role:"user",content:"Review my holdings"}],model_id:"claude-opus",credit_source:"personal",auto_club_data:true,generate_title:false});
+  expect(transport.invoke).toHaveBeenCalledExactlyOnceWith("aiCoachRun",{club_id:"solo-fixture",conversation_id:"conversation-fixture",messages:[{role:"user",content:"Review my holdings"}],model_id:"claude-opus",credit_source:"personal",auto_club_data:true,generate_title:false,client_request_id:expect.any(String)});
   expect(transport.cleanup).toHaveBeenCalledOnce();
  });
  it("matches web by sending the active transcript and enabling server report context",async()=>{
@@ -20,7 +20,7 @@ describe("shared Solo AI service",()=>{
  });
  it("keeps Circle conversations on the shared route with Circle credits and authorized report selection",async()=>{
   await aiService.submitCirclePrompt({...request,soloProfileId:"circle-fixture",creditSource:"club",prompt:"Compare member performance over the last 90 days",history:[{role:"user",content:"Review the Circle"},{role:"assistant",content:"Which period?"}]});
-  expect(transport.invoke).toHaveBeenCalledExactlyOnceWith("aiCoachRun",{club_id:"circle-fixture",conversation_id:"conversation-fixture",messages:[{role:"user",content:"Review the Circle"},{role:"assistant",content:"Which period?"},{role:"user",content:"Compare member performance over the last 90 days"}],model_id:"claude-opus",credit_source:"club",auto_club_data:true,generate_title:false});
+  expect(transport.invoke).toHaveBeenCalledExactlyOnceWith("aiCoachRun",{club_id:"circle-fixture",conversation_id:"conversation-fixture",messages:[{role:"user",content:"Review the Circle"},{role:"assistant",content:"Which period?"},{role:"user",content:"Compare member performance over the last 90 days"}],model_id:"claude-opus",credit_source:"club",auto_club_data:true,generate_title:false,client_request_id:expect.any(String)});
  });
  it("gives Club Coach only the server-owned read-only report contract",async()=>{
   const allowed=["club_summary","contributions_withdrawals","member_capital_allocation","holdings_realized_results","member_annual_statements","cpa_prep_package"];
