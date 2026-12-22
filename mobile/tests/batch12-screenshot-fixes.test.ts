@@ -109,10 +109,10 @@ describe("5 · contribution date + week_key, never created date", () => {
     { id: "5", userId: "u1", amount: 35, date: "2026-11-04", weekKey: "2026-11-01" },
   ];
   it("trusts week_key when the returned date sits outside that week", () => {
-    expect(resolveContributionDate(backdated[0])).toEqual({ date: "2026-09-27", derivedFromWeek: true });
-    expect(resolveContributionDate(backdated[2])).toEqual({ date: "2026-10-14", derivedFromWeek: false });
-    expect(resolveContributionDate(backdated[3])).toEqual({ date: "2026-10-18", derivedFromWeek: true });
-    expect(resolveContributionDate({ date: null, weekKey: null })).toEqual({ date: null, derivedFromWeek: false });
+    expect(resolveContributionDate(backdated[0])).toEqual({ date: "2026-09-27", derivedFromWeek: true, derivedFromEntry: false });
+    expect(resolveContributionDate(backdated[2])).toEqual({ date: "2026-10-14", derivedFromWeek: false, derivedFromEntry: false });
+    expect(resolveContributionDate(backdated[3])).toEqual({ date: "2026-10-18", derivedFromWeek: true, derivedFromEntry: false });
+    expect(resolveContributionDate({ date: null, weekKey: null })).toEqual({ date: null, derivedFromWeek: false, derivedFromEntry: false });
   });
   it("groups and totals by contribution week, not the Nov 6 entry day", () => {
     const october = backdated.filter(item => contributionInPeriod(item, new Date("2026-10-15T12:00:00"), "month"));

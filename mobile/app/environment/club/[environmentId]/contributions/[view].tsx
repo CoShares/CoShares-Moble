@@ -1,5 +1,5 @@
 import { useLocalSearchParams } from "expo-router";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -8,11 +8,12 @@ import { ClubRow, ClubSection } from "@/components/club/ClubUI";
 import {
   ContributionPeriod, contributionIdempotencyKey, contributionInPeriod, contributionMemberName, contributionPeriodLabel,
   contributionTotals, dateKey, isClubContributionAdmin, isConfirmedStripeContribution, resolveContributionDate,
-  shiftContributionPeriod, sortContributionsByDate, startOfContributionPeriod, stripeContributionFee,
+  shiftContributionPeriod, sortContributionsByDate, startOfContributionPeriod, stripeContributionFee, undatedContributions,
 } from "@/features/club/contributions";
 import { clubCurrency } from "@/features/club/presentation";
 import { clubQueryKey } from "@/features/club/navigation";
 import { useClubEnvironment } from "@/features/club/useClubEnvironment";
+import { clubStripePaymentState, memberStripePaymentState, mergeStripePaymentStates, stripeGate } from "@/features/club/stripe-verification";
 import { cosharesApi } from "@/services/api";
 import { hostedFlowService } from "@/services/hosted-flows";
 import { colors } from "@/theme/tokens";
@@ -51,19 +52,33 @@ function MyView({ club }: { club: ClubHook }) {
   const data = club.data.data?.contributions, [period, setPeriod] = useState<ContributionPeriod>("week"), [anchor, setAnchor] = useState(() => startOfContributionPeriod(new Date(), "week")), identity = club.identity.data;
   const identityName = club.members.find(item => item.userId === identity?.id)?.name ?? identity?.email.split("@")[0];
   const items = useMemo(() => (data?.items ?? []).filter(item => item.userId === identity?.id || (!item.userId && item.memberName === identityName)), [data?.items, identity?.id, identityName]);
-  const rows = sortContributionsByDate(items.filter(item => contributionInPeriod(item, anchor, period))), periodTotal = rows.reduce((sum, item) => sum + item.amount, 0);
-  return <><PeriodControls period={period} setPeriod={setPeriod} anchor={anchor} setAnchor={setAnchor}/><View style={s.metrics}><Metric label="SELECTED PERIOD" value={clubCurrency(rows.length ? periodTotal : null)}/><Metric label="ALL-TIME LEDGER" value={clubCurrency(data?.myTotal)} dark/></View><ClubSection title={`My records · ${rows.length}`}>{rows.length ? rows.map(item => <ContributionRow key={item.id} item={item} club={club}/>) : <ClubRow title="No records for this period" copy="No ledger-backed contributions were returned for the selected window."/>}</ClubSection></>;
+  const rows = sortContributionsByDate(items.filter(item => contributionInPeriod(item, anchor, period))), periodTotal = rows.reduce((sum, item) => sum + item.amount, 0), undated = undatedContributions(items), undatedTotal = undated.reduce((sum, item) => sum + item.amount, 0);
+  return <><PeriodControls period={period} setPeriod={setPeriod} anchor={anchor} setAnchor={setAnchor}/><View style={s.metrics}><Metric label="SELECTED PERIOD" value={clubCurrency(rows.length ? periodTotal : null)}/><Metric label="ALL-TIME LEDGER" value={clubCurrency(data?.myTotal)} dark/></View><ClubSection title={`My records · ${rows.length}`}>{rows.length ? rows.map(item => <ContributionRow key={item.id} item={item} club={club}/>) : <ClubRow title="No records for this period" copy="No ledger-backed contributions were returned for the selected window."/>}</ClubSection>{undated.length ? <ClubSection title={`Date unavailable · ${undated.length}`}>{undated.map(item => <ContributionRow key={item.id} item={item} club={club}/>)}<ClubRow title="Not in any period total" copy={`These ${clubCurrency(undatedTotal)} in ledger records arrived without a contribution date, so they are shown here instead of being assigned to a week, month, or year. They remain part of the all-time ledger total.`}/></ClubSection> : null}</>;
 }
 
 function SubmitWeek({ club }: { club: ClubHook }) {
   const data = club.data.data?.contributions, mutation = useClubMutation(club), [start, setStart] = useState(() => startOfContributionPeriod(new Date(), "week")), [amounts, setAmounts] = useState<Record<string, string>>({}), isAdmin = isClubContributionAdmin(club.membership?.role), eligibleMembers = club.members.filter(item => item.userId && (!item.status || /active/i.test(item.status))), ownId = club.identity.data?.id ?? "", [targetUserId, setTargetUserId] = useState(ownId), target = eligibleMembers.find(item => item.userId === targetUserId), targetName = target?.name ?? club.identity.data?.email.split("@")[0] ?? "Club member", weekKey = dateKey(start), days = Array.from({ length: 7 }, (_, i) => addDays(start, i)), submission = data?.weekSubmissions.find(item => item.weekKey === weekKey && item.userId === targetUserId), locked = submission?.status === "approved" || submission?.status === "submitted";
   const [choiceDay, setChoiceDay] = useState<string | null>(null), [stripeDay, setStripeDay] = useState<string | null>(null), [stripeAmount, setStripeAmount] = useState(""), [stripeBusy, setStripeBusy] = useState(false), [stripeNote, setStripeNote] = useState<string | null>(null);
-  const payment = data?.payment, ownEntry = targetUserId === ownId;
-  // Web parity: Stripe only when member identity AND Club Stripe account
-  // are verified (verification itself happens on web). Admins entering
-  // for another member are manual-only, exactly like web.
-  const stripeReady = Boolean(ownEntry && payment?.stripeEnabled && payment.memberVerified && payment.clubVerified);
-  const stripeReason = !ownEntry ? "Stripe checkout is tied to the verified member completing payment." : payment?.unavailableReason || (!payment?.memberVerified ? "Verify your identity on CoShares web to unlock Stripe contributions." : !payment?.clubVerified ? "The Club Stripe account verification is not complete yet." : "Stripe contributions are not enabled for this Club yet.");
+  const ownEntry = targetUserId === ownId;
+  // Shared Stripe Verification status: member side from the solo mobile
+  // overview, Club side from the club status list / Club overview. The
+  // contributions payload alone does not carry it, so merge every payload
+  // this screen already fetches, authoritative loaders last. Stripe is
+  // ready only when both sides read Verified; a status that never arrived
+  // reads as missing data, never as "go verify" (see stripe-verification).
+  const soloOverview = useQuery({ queryKey: ["v1", "solo", "overview"], queryFn: cosharesApi.soloOverview, retry: 1, staleTime: 60_000 });
+  const ownMemberRow = club.members.find(item => item.userId === ownId);
+  const payment = mergeStripePaymentStates([
+    data?.payment,
+    club.overviewData.data?.contributions.payment,
+    club.membersData.data?.contributions.payment,
+    ownMemberRow?.memberVerified != null ? { memberVerificationKnown: true, memberVerified: ownMemberRow.memberVerified, memberVerificationStatus: ownMemberRow.memberVerificationStatus ?? null } : null,
+    clubStripePaymentState(club.dashboardClub),
+    clubStripePaymentState(club.membership),
+    clubStripePaymentState(club.overviewData.data?.club),
+    memberStripePaymentState(soloOverview.data),
+  ]);
+  const gate = stripeGate(payment, ownEntry), stripeReady = gate.ready, stripeReason = gate.reason;
   const save = (date: string) => { const amount = Number(amounts[date] ?? ""); if (!Number.isFinite(amount) || amount <= 0) return Alert.alert("Enter a contribution", "Contribution amounts must be greater than zero."); mutation.mutate({ action: "saveContribution", date, contribution_date: date, weekKey, week_key: weekKey, amount, source: "manual", notes: "", targetUserId, targetUserName: targetName, idempotencyKey: contributionIdempotencyKey(club.membership!.environmentId, targetUserId, date) }, { onError: (error: Error) => Alert.alert("Contribution unavailable", error.message) }); };
   const submit = () => mutation.mutate({ action: "submitWeek", weekKey, week_key: weekKey, targetUserId, idempotencyKey: `club-week:${club.membership!.environmentId}:${targetUserId}:${weekKey}` }, { onSuccess: () => Alert.alert("Week submitted", "The manual contribution week is ready for Club review."), onError: (error: Error) => Alert.alert("Could not submit", error.message) });
   const payStripe = async () => {
@@ -121,7 +136,7 @@ function History({ club }: { club: ClubHook }) {
 
 function memberLabel(item: { userId?: string | null; memberName?: string; memberEmail?: string | null }, club: ClubHook) { const identity = club.identity.data, roster = club.members.map(member => ({ id: member.id, userId: member.userId, name: member.name, email: member.email })); return contributionMemberName({ userId: item.userId, memberName: item.memberName, memberEmail: item.memberEmail }, roster, { id: identity?.id, name: roster.find(member => member.userId === identity?.id)?.name, email: identity?.email }); }
 
-function ContributionRow({ item, club }: { item: NonNullable<ClubHook["data"]["data"]>["contributions"]["items"][number]; club: ClubHook }) { const stripe = /stripe/i.test(`${item.source ?? ""} ${item.type ?? ""}`), confirmed = isConfirmedStripeContribution(item), resolved = resolveContributionDate(item), detail = [item.status, stripe ? (confirmed ? "Stripe confirmed" : `Stripe ${item.paymentStatus || "pending"}`) : "Manual", resolved.date ? (resolved.derivedFromWeek || item.dateDerivedFromWeek ? `Week of ${formatDay(resolved.date)}` : `For ${formatDay(resolved.date)}`) : "Contribution date unavailable"].filter(Boolean).join(" · "); return <ClubRow title={memberLabel(item, club)} copy={detail} value={clubCurrency(item.amount)}/>; }
+function ContributionRow({ item, club }: { item: NonNullable<ClubHook["data"]["data"]>["contributions"]["items"][number]; club: ClubHook }) { const stripe = /stripe/i.test(`${item.source ?? ""} ${item.type ?? ""}`), confirmed = isConfirmedStripeContribution(item), resolved = resolveContributionDate(item), detail = [item.status, stripe ? (confirmed ? "Stripe confirmed" : `Stripe ${item.paymentStatus || "pending"}`) : "Manual", resolved.date ? (item.dateIsEntryDate || resolved.derivedFromEntry ? `Recorded ${formatDay(resolved.date)} · contribution date unavailable` : resolved.derivedFromWeek || item.dateDerivedFromWeek ? `Week of ${formatDay(resolved.date)}` : `For ${formatDay(resolved.date)}`) : "Contribution date unavailable"].filter(Boolean).join(" · "); return <ClubRow title={memberLabel(item, club)} copy={detail} value={clubCurrency(item.amount)}/>; }
 
 function Placeholders({ club }: { club: ClubHook }) { const rows = club.data.data?.contributions.placeholders ?? [], isAdmin = isClubContributionAdmin(club.membership?.role); return <><View style={s.info}><Text style={s.infoTitle}>Web-managed assignments</Text><Text style={s.infoCopy}>Placeholder creation, assignment, reassignment, and deletion remain exclusive to the CoShares web platform. Mobile provides ledger-backed visibility only.</Text>{isAdmin ? <Pressable onPress={() => void Linking.openURL("https://www.co-shares.com")} style={s.secondary}><Text style={s.secondaryText}>Open CoShares web</Text></Pressable> : null}</View><ClubSection title={`Placeholders · ${rows.length}`}>{rows.length ? rows.map(item => <ClubRow key={item.id} title={item.displayName} copy={[item.status, item.assignedUserName ? `Assigned to ${item.assignedUserName}` : "Unassigned", item.notes].filter(Boolean).join(" · ")}/>) : <ClubRow title="No placeholders" copy="No placeholder contributors were returned by the Club Ledger."/>}</ClubSection></>; }
 

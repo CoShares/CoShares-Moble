@@ -36,7 +36,7 @@ export function contributionPeriodLabel(value: Date, period: ContributionPeriod)
   return String(start.getFullYear());
 }
 
-export function contributionInPeriod(item: Pick<ContributionItem, "date" | "weekKey">, value: Date, period: ContributionPeriod) {
+export function contributionInPeriod(item: Pick<ContributionItem, "date" | "weekKey"> & { submittedAt?: string | null; dateIsEntryDate?: boolean }, value: Date, period: ContributionPeriod) {
   const resolved = resolveContributionDate(item).date;
   if (!resolved) return false;
   const date = new Date(`${resolved}T12:00:00`);
@@ -92,26 +92,108 @@ export function contributionMemberName(
 
 // Batch 12 (Derrick Dec 21 screenshot 5): contribution records carry a
 // ledger `date` (the day the contribution is FOR) and a `week_key` (the
-// Sunday starting its week). The created/backdated-entry timestamp is
-// never the contribution date. When the returned date disagrees with
-// week_key, week_key wins for grouping/display — the payload's date was
-// the entry date on backdated rows, which put 230 records on one day.
-export function resolveContributionDate(item: { date?: string | null; weekKey?: string | null }): { date: string | null; derivedFromWeek: boolean } {
-  const day = item.date?.slice(0, 10) || null;
-  const week = item.weekKey?.slice(0, 10) || null;
-  const validDay = day && !Number.isNaN(new Date(`${day}T12:00:00`).getTime()) ? day : null;
-  const validWeek = week && !Number.isNaN(new Date(`${week}T12:00:00`).getTime()) ? week : null;
-  if (validDay && validWeek) {
-    const weekStart = dateKey(startOfContributionPeriod(new Date(`${validDay}T12:00:00`), "week"));
-    if (weekStart !== validWeek) return { date: validWeek, derivedFromWeek: true };
-    return { date: validDay, derivedFromWeek: false };
-  }
-  if (validDay) return { date: validDay, derivedFromWeek: false };
-  if (validWeek) return { date: validWeek, derivedFromWeek: true };
-  return { date: null, derivedFromWeek: false };
+// Sunday starting its week, "yyyy-MM-dd" on web). When the returned date
+// disagrees with week_key, week_key wins for grouping/display — the
+// payload's date was the entry date on backdated rows, which put 230
+// records on one day.
+//
+// Batch 13 regression fix (Derrick Dec 21 11:26 PM): the mobile
+// LedgerEntry DTO for those backdated rows carries NEITHER a ledger date
+// NOR week_key — the only date on the row is the created/entry timestamp
+// (pre-Batch-12 the adapter fell back to created_date, which is why all
+// 230 read "For 2026-11-06"). Batch 12 removed that fallback, so every
+// row resolved to null and period filtering silently dropped all of
+// them while the server all-time total still counted them. Resolution
+// order is now: true ledger date / week_key first (parsed in every
+// format the ledger has used), then the entry timestamp as an honest,
+// flagged fallback ("Recorded … · contribution date unavailable") so a
+// record the all-time total counts can never vanish from its period.
+// Rows with no usable date at all stay visible in an undated section.
+export type ContributionDateInput = string | number | null | undefined | ReadonlyArray<string | number | null | undefined>;
+
+function validDayKey(year: number, month: number, day: number): string | null {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const date = new Date(year, month - 1, day, 12);
+  // Reject rollovers like 2026-02-30 instead of silently moving the record.
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+  return dateKey(date);
 }
 
-export function sortContributionsByDate<T extends { date?: string | null; weekKey?: string | null }>(items: T[]): T[] {
+// Parse one ledger date/week value to a local "yyyy-MM-dd" day key.
+// Accepts yyyy-MM-dd (optionally a full ISO datetime — the written day is
+// kept, never timezone-shifted), yyyy/MM/dd, MM/DD/YYYY, MM-DD-YYYY,
+// ISO week keys ("2026-W40" → the Sunday starting that week, matching
+// the Sunday week_key convention), and epoch seconds/milliseconds.
+export function parseContributionDay(value: string | number | null | undefined): string | null {
+  if (value == null) return null;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const ms = value < 1e12 ? value * 1000 : value;
+    const date = new Date(ms);
+    return Number.isNaN(date.getTime()) ? null : dateKey(date);
+  }
+  const text = value.trim();
+  if (!text) return null;
+  let match = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/);
+  if (match) return validDayKey(Number(match[1]), Number(match[2]), Number(match[3]));
+  match = text.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/);
+  if (match) return validDayKey(Number(match[1]), Number(match[2]), Number(match[3]));
+  match = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (match) return validDayKey(Number(match[3]), Number(match[1]), Number(match[2]));
+  match = text.match(/^(\d{4})-?W(\d{1,2})$/i);
+  if (match) {
+    const year = Number(match[1]), week = Number(match[2]);
+    if (week < 1 || week > 53) return null;
+    // ISO week 1 contains Jan 4; its Monday minus one day is the Sunday
+    // week_key for that week.
+    const jan4 = new Date(year, 0, 4, 12);
+    const monday = new Date(jan4);
+    monday.setDate(jan4.getDate() - ((jan4.getDay() + 6) % 7) + (week - 1) * 7);
+    monday.setDate(monday.getDate() - 1);
+    return dateKey(monday);
+  }
+  if (/^\d{10,13}$/.test(text)) return parseContributionDay(Number(text));
+  const parsed = new Date(text);
+  return Number.isNaN(parsed.getTime()) ? null : dateKey(parsed);
+}
+
+function firstParseableDay(input: ContributionDateInput): string | null {
+  const candidates = Array.isArray(input) ? input : [input];
+  for (const candidate of candidates) {
+    const day = parseContributionDay(candidate as string | number | null | undefined);
+    if (day) return day;
+  }
+  return null;
+}
+
+export function resolveContributionDate(item: {
+  date?: ContributionDateInput;
+  weekKey?: ContributionDateInput;
+  entryDate?: ContributionDateInput;
+  submittedAt?: ContributionDateInput;
+}): { date: string | null; derivedFromWeek: boolean; derivedFromEntry: boolean } {
+  const validDay = firstParseableDay(item.date);
+  const validWeek = firstParseableDay(item.weekKey);
+  if (validDay && validWeek) {
+    const weekStart = dateKey(startOfContributionPeriod(new Date(`${validDay}T12:00:00`), "week"));
+    if (weekStart !== validWeek) return { date: validWeek, derivedFromWeek: true, derivedFromEntry: false };
+    return { date: validDay, derivedFromWeek: false, derivedFromEntry: false };
+  }
+  if (validDay) return { date: validDay, derivedFromWeek: false, derivedFromEntry: false };
+  if (validWeek) return { date: validWeek, derivedFromWeek: true, derivedFromEntry: false };
+  const entry = firstParseableDay(item.entryDate) ?? firstParseableDay(item.submittedAt);
+  if (entry) return { date: entry, derivedFromWeek: false, derivedFromEntry: true };
+  return { date: null, derivedFromWeek: false, derivedFromEntry: false };
+}
+
+// Records with no resolvable date in any field. These must surface in an
+// honest undated section, never be dropped by a period filter while the
+// all-time ledger total still counts them.
+export function undatedContributions<T extends { date?: string | null; weekKey?: string | null; submittedAt?: string | null }>(items: T[]): T[] {
+  return items.filter(item => !resolveContributionDate(item).date);
+}
+
+export function sortContributionsByDate<T extends { date?: string | null; weekKey?: string | null; submittedAt?: string | null }>(items: T[]): T[] {
   return [...items].sort((a, b) => {
     const left = resolveContributionDate(a).date ?? "";
     const right = resolveContributionDate(b).date ?? "";
