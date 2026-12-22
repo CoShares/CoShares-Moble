@@ -11,7 +11,7 @@ export function useSoloCoachRefresh(enabled=true){
  useFocusEffect(useCallback(()=>{
   if(!enabled)return;
   void refresh();
-  const subscription=AppState.addEventListener("change",state=>{if(state==="active")void refresh();});
+  let previous=AppState.currentState;const subscription=AppState.addEventListener("change",state=>{const returned=state==="active"&&previous==="background";previous=state;if(returned)void refresh();});
   return()=>subscription.remove();
  },[enabled,refresh]));
  return refresh;

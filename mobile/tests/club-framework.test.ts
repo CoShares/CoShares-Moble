@@ -76,7 +76,7 @@ describe("native Club framework", () => {
     expect(contributions).toContain("remain exclusive to the CoShares web platform");
     expect(contributions).toContain('Linking.openURL("https://www.co-shares.com")');
     expect(contributions).toContain("contributionMemberName");
-    expect(contributions).toContain("`For ${contributionDate}`");
+    expect(contributions).toContain("resolveContributionDate");
     expect(contributions).not.toContain('view === "catch-up"');
     expect(workspace).not.toContain('title="Catch-Up"');
     const reports=readFileSync(resolve(process.cwd(),"src/features/club/reporting.ts"),"utf8");

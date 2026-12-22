@@ -36,9 +36,10 @@ export function contributionPeriodLabel(value: Date, period: ContributionPeriod)
   return String(start.getFullYear());
 }
 
-export function contributionInPeriod(item: Pick<ContributionItem, "date">, value: Date, period: ContributionPeriod) {
-  if (!item.date) return false;
-  const date = new Date(`${item.date.slice(0, 10)}T12:00:00`);
+export function contributionInPeriod(item: Pick<ContributionItem, "date" | "weekKey">, value: Date, period: ContributionPeriod) {
+  const resolved = resolveContributionDate(item).date;
+  if (!resolved) return false;
+  const date = new Date(`${resolved}T12:00:00`);
   if (Number.isNaN(date.getTime())) return false;
   const start = startOfContributionPeriod(value, period);
   const end = shiftContributionPeriod(start, period, 1);
@@ -87,4 +88,40 @@ export function contributionMemberName(
   if (userId && viewer?.id === userId) return viewer.name?.trim() || viewer.email?.split("@")[0] || "Member record unavailable";
   if (email) return email.split("@")[0];
   return "Member record unavailable";
+}
+
+// Batch 12 (Derrick Dec 21 screenshot 5): contribution records carry a
+// ledger `date` (the day the contribution is FOR) and a `week_key` (the
+// Sunday starting its week). The created/backdated-entry timestamp is
+// never the contribution date. When the returned date disagrees with
+// week_key, week_key wins for grouping/display — the payload's date was
+// the entry date on backdated rows, which put 230 records on one day.
+export function resolveContributionDate(item: { date?: string | null; weekKey?: string | null }): { date: string | null; derivedFromWeek: boolean } {
+  const day = item.date?.slice(0, 10) || null;
+  const week = item.weekKey?.slice(0, 10) || null;
+  const validDay = day && !Number.isNaN(new Date(`${day}T12:00:00`).getTime()) ? day : null;
+  const validWeek = week && !Number.isNaN(new Date(`${week}T12:00:00`).getTime()) ? week : null;
+  if (validDay && validWeek) {
+    const weekStart = dateKey(startOfContributionPeriod(new Date(`${validDay}T12:00:00`), "week"));
+    if (weekStart !== validWeek) return { date: validWeek, derivedFromWeek: true };
+    return { date: validDay, derivedFromWeek: false };
+  }
+  if (validDay) return { date: validDay, derivedFromWeek: false };
+  if (validWeek) return { date: validWeek, derivedFromWeek: true };
+  return { date: null, derivedFromWeek: false };
+}
+
+export function sortContributionsByDate<T extends { date?: string | null; weekKey?: string | null }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const left = resolveContributionDate(a).date ?? "";
+    const right = resolveContributionDate(b).date ?? "";
+    return right.localeCompare(left);
+  });
+}
+
+// Web parity (StripeContributionModal): 2.9% + $0.30 processing fee added
+// on top, so the Club receives the full contribution amount.
+export function stripeContributionFee(amount: number): number {
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  return Math.round((amount * 0.029 + 0.3) * 100) / 100;
 }

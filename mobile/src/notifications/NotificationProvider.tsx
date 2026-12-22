@@ -32,7 +32,7 @@ export function NotificationProvider({children}:{children:React.ReactNode}){
   const activate=(id:string)=>{userId=id;lastRegisterAt=Date.now();void registerNotificationDevice(id,false);void syncBadge();};
   void restoreSession().then(user=>{if(user)activate(user.id);}).catch(()=>{});
   const unsubscribe=subscribeToSession(authenticated=>{if(!authenticated){userId=undefined;void loadNativeNotifications().then(N=>N?.setBadgeCountAsync(0)).catch(()=>undefined);}else void restoreSession().then(user=>{if(user)activate(user.id);});});
-  const appState=AppState.addEventListener("change",state=>{if(state==="active"&&userId){void syncBadge();
+  let previousPhase=AppState.currentState;const appState=AppState.addEventListener("change",state=>{const returned=state==="active"&&previousPhase==="background";previousPhase=state;if(returned&&userId){void syncBadge();
    // Re-register at most every 15 minutes on foreground; token rotation
    // and sign-in register immediately through their own listeners.
    if(Date.now()-lastRegisterAt>15*60_000){lastRegisterAt=Date.now();void registerNotificationDevice(userId,false);}}});

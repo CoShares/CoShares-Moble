@@ -122,7 +122,7 @@ export type PortfolioDto = z.infer<typeof PortfolioDtoSchema>;
 
 const ClubString=z.string().nullable().optional(),ClubNumber=z.number().nullable().optional();
 const ClubContributionItemSchema=z.object({
- id:z.string(),userId:ClubString,memberName:z.string().optional(),memberEmail:ClubString,amount:z.number(),status:z.string(),date:ClubString,weekKey:ClubString,source:ClubString,notes:ClubString,type:ClubString,
+ id:z.string(),userId:ClubString,memberName:z.string().optional(),memberEmail:ClubString,amount:z.number(),status:z.string(),date:ClubString,weekKey:ClubString,dateDerivedFromWeek:z.boolean().optional(),source:ClubString,notes:ClubString,type:ClubString,
  paymentStatus:ClubString,paymentReference:ClubString,memberVerified:z.boolean().nullable().optional(),clubVerified:z.boolean().nullable().optional(),submittedAt:ClubString,approvedAt:ClubString,reviewedBy:ClubString,
 }).passthrough();
 const ClubWeekSchema=z.object({

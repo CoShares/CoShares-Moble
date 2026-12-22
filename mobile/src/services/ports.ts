@@ -31,12 +31,13 @@ export interface CoSharesApi {
  manageInteraction(ref:EnvironmentRef,input:{action:string;[key:string]:unknown}):Promise<M["interactionMutation"]>;
  uploadInteractionPhoto(file:{uri:string;name:string;type:string}):Promise<{file_uri:string;name:string}>;
  resolveInteractionPhoto(fileUri:string):Promise<string>;
- startClubBrokerage(environmentId:string,brokerageId:string):Promise<M["soloBrokerageAction"]>;
+ startClubBrokerage(environmentId:string,brokerageId:string,idempotencyKey?:string):Promise<M["soloBrokerageAction"]>;
  syncClubBrokerage(environmentId:string):Promise<M["soloBrokerageAction"]>;
+ createClubStripeCheckout(environmentId:string,input:{amount:number;date:string;weekKey:string;idempotencyKey:string}):Promise<{url:string}>;
  soloOverview():Promise<M["soloOverview"]>;
  soloPortfolio(query?:PageRequest):Promise<M["soloPortfolio"]>;
  soloBrokerage():Promise<M["soloBrokerage"]>;
- startSoloBrokerage(brokerageId:string):Promise<M["soloBrokerageAction"]>;
+ startSoloBrokerage(brokerageId:string,idempotencyKey?:string):Promise<M["soloBrokerageAction"]>;
  syncSoloBrokerage():Promise<M["soloBrokerageAction"]>;
  updateSoloBrokerageAccounts(brokerageId:string,accountIds:string[]):Promise<M["soloBrokerageAction"]>;
  manageSoloBrokerage(brokerageId:string,action:"reconnect"|"disconnect"):Promise<M["soloBrokerageAction"]>;
