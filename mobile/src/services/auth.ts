@@ -35,5 +35,5 @@ export const clearSession=()=>authService.clearSession();
 export const subscribeToSession:AuthService["subscribeToSession"]=listener=>authService.subscribeToSession(listener);
 export const privateStorage={
  get:(key:string)=>SecureStore.getItemAsync(key),
- set:(key:string,value:string)=>{privateStorageWrite=privateStorageWrite.then(async()=>{await SecureStore.setItemAsync(key,value,{keychainAccessible:SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY});const keys=await privateKeys();if(!keys.includes(key))await SecureStore.setItemAsync(PRIVATE_KEYS_KEY,JSON.stringify([...keys,key]),{keychainAccessible:SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY});});return privateStorageWrite;},
+ set:(key:string,value:string)=>{privateStorageWrite=privateStorageWrite.catch(()=>undefined).then(async()=>{await SecureStore.setItemAsync(key,value,{keychainAccessible:SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY});const keys=await privateKeys();if(!keys.includes(key))await SecureStore.setItemAsync(PRIVATE_KEYS_KEY,JSON.stringify([...keys,key]),{keychainAccessible:SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY});});return privateStorageWrite;},
 };

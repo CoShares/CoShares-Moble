@@ -2,14 +2,14 @@ import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import type * as NotificationTypes from "expo-notifications";
 import {Platform} from "react-native";
-import {loadAccessToken} from "@/adapters/base44/auth";
-import {publicHttpsUrl} from "@/services/config";
-import {loadNotificationDevice,loadNotificationHistory,loadNotificationPreferences,loadSeenEvents,saveNotificationDevice,saveNotificationHistory,saveSeenEvents,type NotificationDevice,type NotificationHistoryItem} from "./storage";
+import {nudgeApi} from "./nudge-api";
+import {routeFromPushData} from "./nudge";
+import {loadNotificationDevice,loadNotificationHistory,loadSeenEvents,saveNotificationDevice,saveNotificationHistory,saveSeenEvents,type NotificationDevice,type NotificationHistoryItem} from "./storage";
 export {inQuietHours,safeNotificationRoute} from "./logic";
-import {safeNotificationRoute} from "./logic";
 import {loadNativeNotifications} from "./native";
 
-export function notificationServiceUrl(){return publicHttpsUrl(Constants.expoConfig?.extra?.notificationsServiceUrl);}
+// Batch 11: registration goes to the Nudge Ledger via nudgeInbox device_register,
+// authenticated by the member session. The placeholder service URL is gone.
 async function installationId(userId:string){const current=await loadNotificationDevice(userId);return current?.installationId??Crypto.randomUUID();}
 export async function registerNotificationDevice(userId:string,requestPermission=false):Promise<NotificationDevice>{
  const Notifications=await loadNativeNotifications();
@@ -23,27 +23,25 @@ export async function registerNotificationDevice(userId:string,requestPermission
    const native=await Notifications.getDevicePushTokenAsync();base.nativeToken=String(native.data);base.nativeTokenType=native.type;
    const projectId=Constants.expoConfig?.extra?.eas?.projectId;if(projectId)base.expoPushToken=(await Notifications.getExpoPushTokenAsync({projectId})).data;
   }
-  const url=notificationServiceUrl();
-  if(url){
-   const token=await loadAccessToken();if(!token)throw new Error("A valid CoShares session is required.");
-   const preferences=await loadNotificationPreferences(userId);
-   const response=await fetch(`${url}/v1/devices`,{method:"PUT",headers:{authorization:`Bearer ${token}`,"content-type":"application/json"},body:JSON.stringify({...base,preferences,appVersion:Constants.expoConfig?.version})});
-   if(!response.ok)throw new Error(`Notification registration failed (${response.status}).`);
+  if(base.expoPushToken&&(Platform.OS==="ios"||Platform.OS==="android")){
+   await nudgeApi.registerDevice({expoPushToken:base.expoPushToken,platform:Platform.OS,deviceId:base.installationId,appVersion:Constants.expoConfig?.version,permissionStatus:permission.status});
    base.serviceStatus="registered";base.lastRegisteredAt=new Date().toISOString();
   }
- }catch{base.serviceStatus=notificationServiceUrl()?"error":"not_configured";}
+  // No Expo token (simulator/missing project id) stays honest: permission
+  // ready, registration not_configured. Inbox and badges still work.
+ }catch{base.serviceStatus="error";}
  await saveNotificationDevice(userId,base);return base;
 }
 
 export async function unregisterNotificationDevice(userId:string){
- const device=await loadNotificationDevice(userId),url=notificationServiceUrl();
- if(url&&device){try{const token=await loadAccessToken();if(token)await fetch(`${url}/v1/devices/${encodeURIComponent(device.installationId)}`,{method:"DELETE",headers:{authorization:`Bearer ${token}`}});}catch{/* Best effort: the service must also expire invalid tokens. */}}
+ const device=await loadNotificationDevice(userId);
+ if(device){try{await nudgeApi.unregisterDevice(device.installationId,device.expoPushToken);}catch{/* Best effort: the ledger also revokes tokens Expo reports dead. */}}
  if(device)await saveNotificationDevice(userId,{...device,serviceStatus:"disabled"});
 }
 
 export async function recordNotification(userId:string,notification:NotificationTypes.Notification):Promise<NotificationHistoryItem|undefined>{
- const data=notification.request.content.data,eventId=typeof data.eventId==="string"?data.eventId:notification.request.identifier;
+ const data=notification.request.content.data,eventId=typeof data.nudge_id==="string"?data.nudge_id:typeof data.eventId==="string"?data.eventId:notification.request.identifier;
  const seen=await loadSeenEvents(userId);if(seen.includes(eventId))return undefined;
- const item:NotificationHistoryItem={id:notification.request.identifier,eventId,title:notification.request.content.title||"CoShares update",body:notification.request.content.body||"Open CoShares to review this update.",route:safeNotificationRoute(data.route),receivedAt:new Date().toISOString()};
+ const item:NotificationHistoryItem={id:notification.request.identifier,eventId,title:notification.request.content.title||"CoShares update",body:notification.request.content.body||"Open CoShares to review this update.",route:routeFromPushData(data),receivedAt:new Date().toISOString()};
  const history=await loadNotificationHistory(userId);await Promise.all([saveSeenEvents(userId,[eventId,...seen]),saveNotificationHistory(userId,[item,...history])]);return item;
 }

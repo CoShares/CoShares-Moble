@@ -51,10 +51,10 @@ describe("mobile request lifecycle",()=>{
   expect(lifecycle).toContain("focusManager.setFocused");
   expect(lifecycle).not.toContain("refetchQueries");
   const queryClient=readFileSync(resolve(process.cwd(),"src/query/client.ts"),"utf8");
-  expect(queryClient).toContain("staleTime:DAILY_DATA_WINDOW");
-  expect(queryClient).toContain("refetchOnMount:false");
-  expect(queryClient).toContain("refetchOnReconnect:false");
-  expect(queryClient).toContain("refetchOnWindowFocus:false");
+  expect(queryClient).toContain("staleTime:STALE_WINDOW");
+  expect(queryClient).toContain("refetchOnMount:true");
+  expect(queryClient).toContain("refetchOnReconnect:true");
+  expect(queryClient).toContain("refetchOnWindowFocus:true");
   expect(client).toContain("requiresAuth:false");
  });
 });

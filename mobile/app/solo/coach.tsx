@@ -112,7 +112,7 @@ export default function SoloCoach(){
    <View style={s.balances}><View style={s.balance}><Text style={s.caption}>ELITE CREDITS</Text><Text style={s.amount}>{credits?.eliteAvailable.toLocaleString()??"—"}</Text></View><View style={s.divider}/><View style={s.balance}><Text style={s.caption}>PERSONAL CREDITS</Text><Text style={s.amount}>{credits?.purchasedAvailable.toLocaleString()??"—"}</Text></View></View>
    <View style={s.section}><Text style={s.rowTitle}>Buy credits</Text><Text style={s.preview}>PREVIEW</Text></View>
    <View style={s.packs}>{packs.map(pack=><Pressable key={pack.price} accessibilityRole="button" accessibilityLabel={`Preview ${pack.credits} credits for $${pack.price}`} onPress={()=>setPreview(pack.price)} style={[s.pack,preview===pack.price&&s.packSelected]}><Text style={s.packPrice}>${pack.price}</Text><Text style={s.packCredits}>{pack.credits} credits</Text><Text style={s.packAction}>Preview</Text></Pressable>)}</View>
-   <Text accessibilityLiveRegion="polite" style={s.note}>{preview?`$${preview} pack selected for preview. Purchases are coming soon; no payment or credits were changed.`:"Illustrative packs. Checkout is not available yet."}</Text>
+   <Text accessibilityLiveRegion="polite" style={s.note}>{preview?`$${preview} pack selected for preview. Purchases are coming soon; no payment or credits were changed.`:"Credit packs open in the CoShares app when billing is ready.."}</Text>
    <Pressable accessibilityRole="button" onPress={()=>router.push("/solo/coach-memory")} style={s.memory}><Text style={s.view}>Memory & preferences →</Text></Pressable>
    </>:null}
  </SoloShell>;

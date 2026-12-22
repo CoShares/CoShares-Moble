@@ -8,6 +8,7 @@ export async function createAuthenticatedBase44Client(){
 }
 
 const pool=createRequestPool(6),reads=new Set(["mobileBootstrap","getDashboardMetrics","rbacService","mobileEnvironmentRead"]),pending=new Map<string,Promise<unknown>>();
+let readGeneration=0;
 subscribeToSession(authenticated=>{if(!authenticated){pool.cancelAll();pending.clear();}});
 function stable(value:unknown):string{if(Array.isArray(value))return`[${value.map(stable).join(",")}]`;if(value&&typeof value==="object")return`{${Object.entries(value as Record<string,unknown>).sort(([a],[b])=>a.localeCompare(b)).map(([key,item])=>`${JSON.stringify(key)}:${stable(item)}`).join(",")}}`;return JSON.stringify(value);}
 function isRead(name:string){return name.startsWith("mobileGet")||reads.has(name);}
@@ -21,7 +22,8 @@ async function perform(name:string,body:Record<string,unknown>,signal:AbortSigna
  return payload;
 }
 export function invokeBase44Function(name:string,body:Record<string,unknown>,options:{signal?:AbortSignal}={}){
- const key=isRead(name)?`${name}:${stable(body)}`:undefined;if(key&&pending.has(key))return pending.get(key)!;
+ if(!isRead(name))readGeneration+=1;
+ const key=isRead(name)?`${readGeneration}:${name}:${stable(body)}`:undefined;if(key&&pending.has(key))return pending.get(key)!;
  const request=pool.run(signal=>perform(name,body,signal),{signal:options.signal,timeoutMs:timeoutFor(name)});
  if(key){pending.set(key,request);void request.finally(()=>{if(pending.get(key)===request)pending.delete(key);}).catch(()=>undefined);}
  return request;

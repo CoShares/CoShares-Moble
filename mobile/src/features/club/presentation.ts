@@ -4,6 +4,8 @@ export function clubCurrency(value: number | null | undefined) {
 }
 
 export function clubTotalValue(balances: { totalValue: number | null }[]) {
+  // No balances with a value means unknown, never a fabricated $0.
+  if (!balances.some((balance) => balance.totalValue != null)) return null;
   return balances.reduce((sum, balance) => sum + (balance.totalValue ?? 0), 0);
 }
 
@@ -14,5 +16,6 @@ export function clubPercent(value: number | null | undefined) {
 
 export function clubCombinedValue(portfolioValue: number | null | undefined, bankValue: number | null | undefined, authoritativeClubTotal?: number | null) {
   if (authoritativeClubTotal != null && Number.isFinite(authoritativeClubTotal)) return authoritativeClubTotal;
+  if (portfolioValue == null && bankValue == null) return null;
   return (portfolioValue ?? 0) + (bankValue ?? 0);
 }

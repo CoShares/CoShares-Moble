@@ -10,7 +10,7 @@ export default function PlatformAdmin() {
   const access = useQuery({ queryKey: ["v1", "platform-access"], queryFn: mobileApi.platformAccess, retry: false });
   if (access.isLoading) return <View style={styles.loading}><ActivityIndicator color={colors.leaf} accessibilityLabel="Verifying Platform Admin access" /></View>;
   if (!canEnterPlatformAdmin(access.data?.allowed)) return <Redirect href="/(tabs)" />;
-  return <ShellPlaceholder eyebrow="SUPER ADMIN" title="Platform Admin" description="A considered native entry point for secure platform oversight." cardTitle="Administrative workspace" cardCopy="Admin tools are intentionally not connected during this visual-shell phase." tone="dark" />;
+  return <ShellPlaceholder eyebrow="SUPER ADMIN" title="Platform Admin" description="A considered native entry point for secure platform oversight." cardTitle="Administrative workspace" cardCopy="Platform administration lives on the CoShares web platform, where the full ledger tools are available.." tone="dark" />;
 }
 
 const styles = StyleSheet.create({
