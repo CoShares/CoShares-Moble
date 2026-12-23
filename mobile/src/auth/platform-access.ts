@@ -1,8 +1,9 @@
 export const MEMBER_TABS = ["index", "social"] as const;
-export const SUPER_ADMIN_TABS = ["index", "social", "admin"] as const;
 
-export function visibleTabs(hasPlatformAdminPermission: boolean) {
-  return hasPlatformAdminPermission ? SUPER_ADMIN_TABS : MEMBER_TABS;
+// Platform Admin is web-only (Derrick, Dec 23, 2026): every user, Super
+// Admin included, sees exactly Dashboard and Social in the mobile tab bar.
+export function visibleTabs(_hasPlatformAdminPermission?: boolean) {
+  return MEMBER_TABS;
 }
 
 export function canEnterPlatformAdmin(hasPlatformAdminPermission: boolean | undefined) {

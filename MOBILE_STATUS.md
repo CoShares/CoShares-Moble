@@ -2,6 +2,11 @@
 
 Last updated: December 23, 2026
 
+## December 23: Batch 27 — Platform Admin tab removed (web-only)
+
+- Derrick Dec 23: platform administration is a web-platform thing. The Admin bottom tab is gone for every user, Super Admin included; all users see exactly Dashboard and Social, splitting the tab bar evenly, centered with no gap where Admin used to be. The tab bar no longer runs the platform-access check. The admin route file stays in the repo hidden (href: null), unreachable from navigation; no admin feature was deleted.
+- Base: main 23a06a6 (Batch 26 merged; Solo status contract test present on main). Verification and device check in the Batch 27 report.
+
 ## December 23: Batch 25 — membership truth (zero Base44 credits, no Base44 changes)
 
 - Derrick Dec 23 go, no Base44 changes. Solo subscription read (mobileGetSoloData subscription, Solo ledger Tier/Status) is authoritative whenever it answers; billing/overview fallback only when Solo errors or carries no Tier/Status. Solo Free/ended can no longer be overridden by older Elite data, and Solo Elite cannot be overridden by stale Free.

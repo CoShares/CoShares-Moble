@@ -1,11 +1,8 @@
 import { Redirect, Tabs } from "expo-router";
-import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { cosharesApi as mobileApi } from "@/services/api";
 import { restoreSession, subscribeToSession } from "@/services/auth";
-import { canEnterPlatformAdmin } from "@/auth/platform-access";
 import { TabGlyph } from "@/components/navigation/TabGlyph";
 import { colors } from "@/theme/tokens";
 
@@ -24,13 +21,6 @@ export default function TabsLayout() {
     checkSession();
     return unsubscribe;
   }, []);
-  const access = useQuery({
-    queryKey: ["v1", "platform-access"],
-    queryFn: mobileApi.platformAccess,
-    enabled: authorized === true,
-    retry: false,
-  });
-  const isSuperAdmin = canEnterPlatformAdmin(access.data?.allowed);
   if (sessionError) return <View style={styles.loading}>
     <Text style={styles.sessionTitle}>Connection interrupted</Text>
     <Text style={styles.sessionCopy}>Your secure session is still saved. Reconnect and try again.</Text>
@@ -55,10 +45,10 @@ export default function TabsLayout() {
   }}>
     <Tabs.Screen name="index" options={{ title: "Dashboard", tabBarIcon: props => <TabGlyph name="dashboard" {...props} /> }} />
     <Tabs.Screen name="social" options={{ title: "Social", tabBarIcon: props => <TabGlyph name="social" {...props} /> }} />
-    {/* Route set stays stable: toggling href when the access check resolved
-        remounted every tab scene. Non-admins simply get no button; the
-        Admin screen itself still verifies permission server-side. */}
-    <Tabs.Screen name="admin" options={{ title: "Admin", tabBarButton: isSuperAdmin ? undefined : () => null, tabBarIcon: props => <TabGlyph name="admin" {...props} /> }} />
+    {/* Platform Admin is web-only (Derrick, Dec 23): no Admin tab for any
+        user. href:null keeps the route file out of the tab bar entirely,
+        so Dashboard and Social split the bar evenly with no gap. */}
+    <Tabs.Screen name="admin" options={{ href: null }} />
     <Tabs.Screen name="settings" options={{ href: null }} />
   </Tabs></>;
 }
@@ -69,6 +59,6 @@ const styles = StyleSheet.create({
   retry: {backgroundColor: colors.deepForest, borderRadius: 18, paddingHorizontal: 24, paddingVertical: 14},
   retryText: {color: "#FFFFFF", fontSize: 15, fontWeight: "800"},
   tabBar: { height: 84, paddingTop: 9, paddingBottom: 10, paddingHorizontal: 12, backgroundColor: "rgba(255,255,255,0.98)", borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, shadowColor: colors.deepForest, shadowOffset: { width: 0, height: -8 }, shadowOpacity: 0.07, shadowRadius: 20, elevation: 12 },
-  tabItem: { borderRadius: 19, marginHorizontal: 5, paddingVertical: 3 },
+  tabItem: { flex: 1, borderRadius: 19, marginHorizontal: 5, paddingVertical: 3 },
 });
 
