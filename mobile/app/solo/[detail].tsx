@@ -36,7 +36,7 @@ export default function SoloDetail(){
  const [favoriteReports,setFavoriteReports]=useState<SoloReportId[]>([]),[hideReportBalances,setHideReportBalances]=useState(false),[reportPreferencesReady,setReportPreferencesReady]=useState(false);
  const reportStudio=key==="generate-report";
  const np=!!key&&["performance","allocation","holdings","insights"].includes(key),na=!!key&&["activity","transactions","closed-positions"].includes(key),ni=!!key&&["saved-opportunities","add-opportunity","idea-detail"].includes(key),nai=!!key&&["coach-history","coach-memory","coach-conversation"].includes(key),nb=!!key&&["accounts","brokerage-detail","upload-bank-statement"].includes(key);
- const overview=useQuery({queryKey:[...baseKey,"overview"],queryFn:mobileApi.soloOverview}); const billingStatus=useQuery({queryKey:["v1","billing"],queryFn:mobileApi.billingStatus,retry:false,enabled:key==="billing"}); const membership=resolveSoloMembership({billing:billingStatus.data?.subscription,overview:overview.data?.subscription,billingAnswered:!!billingStatus.data,overviewAnswered:!!overview.data}); const isElite=membership.state==="elite";
+ const overview=useQuery({queryKey:[...baseKey,"overview"],queryFn:mobileApi.soloOverview}); const billingStatus=useQuery({queryKey:["v1","billing"],queryFn:mobileApi.billingStatus,retry:false,enabled:key==="billing"}); const soloSub=useQuery({queryKey:["v1","solo","subscription"],queryFn:mobileApi.soloSubscription,retry:false,enabled:key==="billing"}); const membership=resolveSoloMembership({solo:soloSub.data?.subscription,billing:billingStatus.data?.subscription,overview:overview.data?.subscription,billingAnswered:!!billingStatus.data,overviewAnswered:!!overview.data}); const isElite=membership.state==="elite";
  useSoloCoachRefresh(nai);
  const portfolio=useQuery({queryKey:[...baseKey,"portfolio"],queryFn:()=>mobileApi.soloPortfolio({limit:200}),enabled:np||reportStudio});
  const activity=useQuery({queryKey:[...baseKey,"activity"],queryFn:()=>mobileApi.soloActivity({limit:200}),enabled:na||reportStudio});
@@ -82,7 +82,7 @@ export default function SoloDetail(){
  // overview failure must never hide a successful portfolio, activity, report,
  // research, or Coach response.
  const loading=reportStudio?(portfolio.isLoading||activity.isLoading||brokerage.isLoading||reportLedger.isLoading):np?portfolio.isLoading:na?activity.isLoading:ni?invest.isLoading:nai?ai.isLoading:nb?(overview.isLoading&&bank.isLoading):overview.isLoading;
- const failed=key==="billing"?(showErrorBanner(overview)&&showErrorBanner(billingStatus)):reportStudio?(portfolio.isError||activity.isError||brokerage.isError||reportLedger.isError):np?portfolio.isError:na?activity.isError:ni?invest.isError:nai?ai.isError:nb?(overview.isError&&bank.isError):overview.isError;
+ const failed=key==="billing"?(showErrorBanner(overview)&&showErrorBanner(billingStatus)&&showErrorBanner(soloSub)):reportStudio?(portfolio.isError||activity.isError||brokerage.isError||reportLedger.isError):np?portfolio.isError:na?activity.isError:ni?invest.isError:nai?ai.isError:nb?(overview.isError&&bank.isError):overview.isError;
  const unavailable=["add-brokerage","upload-brokerage-statement","upload-bank-statement"].includes(key);
  const open=(x:Item)=>{if(x.kind==="opportunity")router.push({pathname:"/solo/idea-detail",params:{opportunityId:x.id}});else if(x.kind==="conversation")router.replace({pathname:"/solo/coach",params:{conversationId:x.id}});else setSheet({title:x.title,copy:x.copy||"Current portfolio record"});};
  const isPortfolioDestination=np||na;

@@ -1,4 +1,4 @@
-import { AccountDeletionActionSchema, AccountDeletionStatusSchema, AppleTransactionSyncSchema, BillingStatusSchema, BootstrapResponseSchema, CircleDataSchema, CircleMutationSchema, CircleSharedDataResponseSchema, ClubDataSchema, ClubMutationSchema, DashboardResponseSchema, EnvironmentRef, InteractionFeedSchema, InteractionMeetingsSchema, InteractionMutationSchema, InteractionTasksSchema, PlatformAccessResponseSchema, PortfolioDtoSchema, SocialContentItemSchema, SocialReactionSummarySchema, SocialSavedItemSchema, SocialSourceSchema, SoloActivitySchema, SoloAISchema, SoloBankStatementsSchema, SoloBrokerageActionSchema, SoloBrokerageDetailSchema, SoloInvestSchema, SoloMutationResponseSchema, SoloOverviewSchema, SoloPortfolioSchema, SoloReportsSchema } from "@contracts/v1";
+import { AccountDeletionActionSchema, AccountDeletionStatusSchema, AppleTransactionSyncSchema, BillingStatusSchema, BootstrapResponseSchema, CircleDataSchema, CircleMutationSchema, CircleSharedDataResponseSchema, ClubDataSchema, ClubMutationSchema, DashboardResponseSchema, EnvironmentRef, InteractionFeedSchema, InteractionMeetingsSchema, InteractionMutationSchema, InteractionTasksSchema, PlatformAccessResponseSchema, PortfolioDtoSchema, SocialContentItemSchema, SocialReactionSummarySchema, SocialSavedItemSchema, SocialSourceSchema, SoloActivitySchema, SoloAISchema, SoloBankStatementsSchema, SoloBrokerageActionSchema, SoloBrokerageDetailSchema, SoloInvestSchema, SoloMutationResponseSchema, SoloOverviewSchema, SoloPortfolioSchema, SoloReportsSchema, SoloSubscriptionSchema } from "@contracts/v1";
 import * as base44Transport from "./transport";
 import type { CoSharesApi } from "../../services/ports";
 import { normalizeServiceError, ServiceError, unwrapResponse } from "../../services/errors";
@@ -398,6 +398,9 @@ export const base44Api: CoSharesApi = {
     return invoke(route,{club_id:environmentId},brokerageAction);
   },
   soloOverview: () => invoke("mobileGetSoloOverview", {}, v => SoloOverviewSchema.parse(v)),
+  // Batch 24: Tier/Status from the Solo ledger itself (live, signed-in
+  // member only). No soloProfileId sent: server picks the caller profile.
+  soloSubscription: () => invoke("mobileGetSoloData", {action:"subscription"}, v => SoloSubscriptionSchema.parse(v)),
   soloPortfolio: (body:Record<string,unknown>={}) => invoke("mobileGetSoloPortfolio", body, v => SoloPortfolioSchema.parse(v)),
   soloBrokerage: () => invoke("mobileGetSoloBrokerage", {}, v => SoloBrokerageDetailSchema.parse(v)),
   startSoloBrokerage: (brokerageId:string,idempotencyKey?:string) => withActivity(invoke("mobileStartSoloBrokerage", {brokerageId,returnUrl:"coshares://flow/callback",idempotencyKey,idempotency_key:idempotencyKey}, v => SoloBrokerageActionSchema.parse(v)),"brokerage_connect_started","solo"),

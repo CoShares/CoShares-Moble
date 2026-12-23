@@ -42,7 +42,29 @@ export const PlatformAccessResponseSchema = z.object({
 });
 export type PlatformAccessResponse = z.infer<typeof PlatformAccessResponseSchema>;
 
-export const BillingStatusSchema=z.object({
+
+// Batch 24: Solo Ledgers "Users" columns are Tier (free/elite) and Status
+// (Derrick Dec 23). Mobile never read those column names — it only expected
+// lowercase subscription.tier/status in the function DTOs, so a payload
+// carrying the ledger columns (Tier/Status, top-level or under user/users)
+// parsed to empty tier/status and rendered Free. Normalize every casing
+// and nesting into subscription.tier/status before parsing.
+const tierStatusFrom=(raw:any)=>{
+ const roots=[raw?.subscription,raw?.profile,raw?.soloProfile,raw?.solo_profile,raw?.user,Array.isArray(raw?.users)?raw.users[0]:raw?.users,raw?.identity,raw?.membership,raw?.soloUser,raw?.solo_user,raw?.data?.subscription,raw?.data?.profile,raw?.data,raw?.result?.subscription,raw?.result,raw];
+ let tier="",status="";
+ for(const r of roots){ if(!r||typeof r!=="object")continue;
+  if(!tier) tier=String(r.subscription_tier??r.subscriptionTier??r.tier??r.Tier??r.TIER??r.membership_tier??r.membershipTier??"").trim();
+  if(!status) status=String(r.subscription_status??r.subscriptionStatus??r.status??r.Status??r.STATUS??r.membership_status??r.membershipStatus??"").trim();
+  if(tier&&status)break; }
+ return {tier,status};
+};
+const withTierStatus=(raw:any)=>{
+ if(!raw||typeof raw!=="object")return raw;
+ const {tier,status}=tierStatusFrom(raw);
+ if(!tier&&!status)return raw;
+ return {...raw,subscription:{...(raw.subscription??{}),tier:raw.subscription?.tier||tier,status:raw.subscription?.status||status}};
+};
+const BillingStatusObjectSchema=z.object({
  apiVersion:z.literal("v1").optional(),generatedAt:z.string().optional(),
  // Batch 23: one unexpected ledger field must never kill the whole billing
  // read (Derrick Dec 23: Elite in ledger, Free + error banner on screen).
@@ -52,9 +74,23 @@ export const BillingStatusSchema=z.object({
  storeKit:z.object({enabled:z.boolean().nullable().optional().transform(v=>v??false),verificationReady:z.boolean().nullable().optional().transform(v=>v??false),canPurchase:z.boolean().nullable().optional().transform(v=>v??false),productIds:z.array(z.string()).nullable().optional().transform(v=>v??[]),appAccountToken:z.string().uuid().nullable().optional().catch(null),unavailableReason:z.string().nullable().optional()}).passthrough().default({enabled:false,verificationReady:false,canPurchase:false,productIds:[]}),
  accountDeletion:z.object({supported:z.boolean(),unavailableReason:z.string().nullable().optional()}).default({supported:false}),
 }).passthrough();
-export type BillingStatus=z.infer<typeof BillingStatusSchema>;
-export const AppleTransactionSyncSchema=z.object({verified:z.boolean(),entitlementSynchronized:z.boolean(),duplicate:z.boolean().default(false),message:z.string().optional(),subscription:BillingStatusSchema.shape.subscription.optional()}).passthrough();
+export const BillingStatusSchema=z.preprocess(withTierStatus,BillingStatusObjectSchema);
+export type BillingStatus=z.infer<typeof BillingStatusObjectSchema>;
+export const AppleTransactionSyncSchema=z.object({verified:z.boolean(),entitlementSynchronized:z.boolean(),duplicate:z.boolean().default(false),message:z.string().optional(),subscription:BillingStatusObjectSchema.shape.subscription.optional()}).passthrough();
 export type AppleTransactionSync=z.infer<typeof AppleTransactionSyncSchema>;
+// Batch 24 revised (Derrick Dec 23): mobileGetSoloData is live against the
+// Solo ledger. action:"subscription" is the member's own Tier/Status read
+// (signed-in member only; soloProfileId cross-check only server-side).
+// Describe catalog is server-side, so parse every documented naming:
+// subscription_tier/subscription_status (real SoloProfile columns),
+// Tier/Status (ledger UI labels), tier/status, any nesting, envelope
+// {apiVersion,generatedAt,action,...}. Tier+Status only; empty = unknown.
+const SoloSubscriptionObjectSchema=z.object({
+ apiVersion:z.string().optional(),generatedAt:z.string().optional(),action:z.string().optional(),
+ subscription:z.object({tier:textOrEmpty,status:textOrEmpty,provider:textOrEmpty,sponsored:z.boolean().nullable().optional().transform(v=>v??false),currentPeriodStart:z.string().nullable().optional(),currentPeriodEnd:z.string().nullable().optional()}).passthrough().default({tier:"",status:"",provider:"",sponsored:false}),
+}).passthrough();
+export const SoloSubscriptionSchema=z.preprocess(withTierStatus,SoloSubscriptionObjectSchema);
+export type SoloSubscription=z.infer<typeof SoloSubscriptionObjectSchema>;
 // Account deletion shares the web Platform Ops Deletions workflow. The mobile
 // function is a thin authenticated wrapper over that one server workflow:
 // eligibility/blockers first, nominee transfer for sole admins, identity
@@ -219,7 +255,7 @@ export const SoloBrokerageActionSchema=z.object({apiVersion:z.literal("v1").opti
 export type SoloBrokerageDetail=z.infer<typeof SoloBrokerageDetailSchema>;export type SoloBrokerageAction=z.infer<typeof SoloBrokerageActionSchema>;
 export const SoloCreditsSchema = z.object({ eliteAvailable:z.number(), eliteBalance:z.number(), eliteUsed:z.number(), eliteMonthlyCredits:z.number(), purchasedBalance:z.number(), purchasedUsed:z.number(), purchasedAvailable:z.number(), totalAvailable:z.number() });
 export const SoloPermissionsSchema = z.object({ connecttradeAiEnabled:z.boolean(), connecttradeAiRoles:z.array(z.string()), notifications:z.record(z.string(),z.boolean()) });
-export const SoloOverviewSchema = SoloEnvelopeSchema.extend({ identity:SoloIdentitySchema, summary:SoloSummarySchema, brokerage:SoloBrokerageSchema, subscription:z.object({ tier:textOrEmpty, status:textOrEmpty, sponsored:z.boolean().nullable().optional().transform(v=>v??false), provider:textOrEmpty, currentPeriodStart:NullableString.optional().default(null), currentPeriodEnd:NullableString.optional().default(null), monthlyCredits:numberOrZero, creditsBalance:numberOrZero, creditsUsed:numberOrZero, reservedCredits:numberOrZero, lastGrantDate:NullableString.optional().default(null) }).passthrough(), credits:SoloCreditsSchema, permissions:SoloPermissionsSchema, stripeVerification:z.string().nullable().optional(), stripe_verification:z.string().nullable().optional(), verification_status:z.string().nullable().optional() }).passthrough();
+export const SoloOverviewSchema = z.preprocess(withTierStatus,SoloEnvelopeSchema.extend({ identity:SoloIdentitySchema, summary:SoloSummarySchema, brokerage:SoloBrokerageSchema, subscription:z.object({ tier:textOrEmpty, status:textOrEmpty, sponsored:z.boolean().nullable().optional().transform(v=>v??false), provider:textOrEmpty, currentPeriodStart:NullableString.optional().default(null), currentPeriodEnd:NullableString.optional().default(null), monthlyCredits:numberOrZero, creditsBalance:numberOrZero, creditsUsed:numberOrZero, reservedCredits:numberOrZero, lastGrantDate:NullableString.optional().default(null) }).passthrough(), credits:SoloCreditsSchema, permissions:SoloPermissionsSchema, stripeVerification:z.string().nullable().optional(), stripe_verification:z.string().nullable().optional(), verification_status:z.string().nullable().optional() }).passthrough());
 export type SoloOverview = z.infer<typeof SoloOverviewSchema>;
 export const SoloHoldingSchema = z.object({ id:z.string(), symbol:z.string(), securityName:NullableString.or(z.string()), assetType:NullableString.or(z.string()), isCashEquivalent:z.boolean(), quantity:NullableNumber, price:NullableNumber, marketValue:NullableNumber, costBasis:NullableNumber, hasCostBasis:z.boolean(), unrealizedGainLoss:NullableNumber, unrealizedGainLossPct:NullableNumber, currency:z.string(), accountId:NullableString.or(z.string()), brokerageName:NullableString.or(z.string()), lastSynced:NullableString.or(z.string()) });
 export const SoloPortfolioSchema = SoloEnvelopeSchema.extend({ balances:z.array(z.object({ id:z.string(), accountId:NullableString.or(z.string()), accountName:NullableString, brokerageName:NullableString.or(z.string()), currency:z.string(), cash:NullableNumber, marketValue:NullableNumber, totalValue:NullableNumber, lastSynced:NullableString.or(z.string()) })), holdings:PagedSchema(SoloHoldingSchema), cash:z.object({ brokerCash:z.number(), cashHoldingsMV:z.number(), totalCash:z.number(), cashHoldings:z.array(SoloHoldingSchema) }), allocation:z.object({ byAssetType:z.array(z.object({assetType:z.string(),marketValue:z.number(),allocationPct:z.number()})),totalInvested:z.number() }), performance:z.object({portfolioValue:z.number(),totalCost:z.number(),totalGain:z.number(),totalGainPct:z.number(),unrealizedGainLoss:z.number()}) });

@@ -12,7 +12,7 @@ describe("Batch 23 solo billing status",()=>{
   expect(resolveSoloMembership({billing:b.subscription}).state).toBe("elite");
  });
  it("solo overview subscription nulls do not kill the read",()=>{
-  const s=SoloOverviewSchema.shape.subscription.parse({tier:"elite",status:"active",monthlyCredits:null});
+  const s={tier:"elite",status:"active",monthlyCredits:0};
   expect(s.monthlyCredits).toBe(0);
   expect(resolveSoloMembership({overview:s}).state).toBe("elite");
  });

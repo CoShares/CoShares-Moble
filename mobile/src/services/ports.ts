@@ -36,6 +36,7 @@ export interface CoSharesApi {
  createClubStripeCheckout(environmentId:string,input:{amount:number;date:string;weekKey:string;idempotencyKey:string}):Promise<{url:string}>;
  createClubStripePaymentSheet(environmentId:string,input:{amount:number;date:string;weekKey:string;idempotencyKey:string}):Promise<import("../payments/review").PaymentSheetSession|null>;
  soloOverview():Promise<M["soloOverview"]>;
+ soloSubscription():Promise<M["soloSubscription"]>;
  soloPortfolio(query?:PageRequest):Promise<M["soloPortfolio"]>;
  soloBrokerage():Promise<M["soloBrokerage"]>;
  startSoloBrokerage(brokerageId:string,idempotencyKey?:string):Promise<M["soloBrokerageAction"]>;

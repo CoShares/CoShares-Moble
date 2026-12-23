@@ -35,6 +35,7 @@ export type CoSharesModels={
  interactionMeetings:z.output<typeof contracts.InteractionMeetingsSchema>;
  interactionMutation:z.output<typeof contracts.InteractionMutationSchema>;
  soloOverview:z.output<typeof contracts.SoloOverviewSchema>;
+ soloSubscription:z.output<typeof contracts.SoloSubscriptionSchema>;
  soloPortfolio:z.output<typeof contracts.SoloPortfolioSchema>;
  soloBrokerage:z.output<typeof contracts.SoloBrokerageDetailSchema>;
  soloBrokerageAction:z.output<typeof contracts.SoloBrokerageActionSchema>;

@@ -14,6 +14,7 @@ import { formatTimestamp } from "@/presentation/dates";
 export default function SoloMore() {
   const overview = useQuery({ queryKey: ["v1", "solo", "overview"], queryFn: mobileApi.soloOverview });
   const billing = useQuery({ queryKey: ["v1", "billing"], queryFn: mobileApi.billingStatus, retry: false });
+  const soloSub = useQuery({ queryKey: ["v1", "solo", "subscription"], queryFn: mobileApi.soloSubscription, retry: false });
   const brokerage = useQuery({ queryKey: ["v1", "solo", "brokerage"], queryFn: mobileApi.soloBrokerage, retry: false });
   const shared = brokerage.data?.brokerages ?? [];
   const accountCount = shared.length
@@ -23,6 +24,7 @@ export default function SoloMore() {
   const brokerageName = shared.map((item) => item.name).join(" + ") || overview.data?.brokerage.brokerageName || "Brokerage";
   const lastSynced = shared.map((item) => item.lastSynced).filter((value): value is string => !!value).sort().at(-1) || overview.data?.brokerage.lastSynced;
   const elite = resolveElite({
+    solo: soloSub.data?.subscription,
     billing: billing.data?.subscription,
     overview: overview.data?.subscription,
     brokerageEligible: brokerage.data?.eligibility.isElite,
