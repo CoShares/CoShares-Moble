@@ -52,11 +52,13 @@ export function contributionTotals(items: ContributionItem[], value: Date, perio
   const totals = new Map<string, { userId: string; name: string; total: number; count: number }>();
   for (const item of items) {
     if (!contributionInPeriod(item, value, period)) continue;
-    const userId = item.userId || item.memberName || "unknown";
-    const current = totals.get(userId) ?? { userId, name: item.memberName || "Club member", total: 0, count: 0 };
+    // Batch 15: group by contributor identity (email, then name), never by
+    // a userId that may be the admin who entered the row for someone else.
+    const key = contributionContributorKey(item);
+    const current = totals.get(key) ?? { userId: item.userId || key, name: item.memberName || item.memberEmail?.split("@")[0] || "Club member", total: 0, count: 0 };
     current.total += item.amount;
     current.count += 1;
-    totals.set(userId, current);
+    totals.set(key, current);
   }
   return [...totals.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
 }
@@ -206,4 +208,83 @@ export function sortContributionsByDate<T extends { date?: string | null; weekKe
 export function stripeContributionFee(amount: number): number {
   if (!Number.isFinite(amount) || amount <= 0) return 0;
   return Math.round((amount * 0.029 + 0.3) * 100) / 100;
+}
+
+// Batch 15 (Derrick Dec 21 11:55 PM): "I'm seeing all of the contributions
+// I've inputted for other people under my view." Manual rows an admin
+// enters for another member can arrive with the ENTERER's id in userId
+// while memberName/memberEmail name the contributor. My view must resolve
+// the contributor, never the enterer: contributor email/name that points
+// at another member wins over userId, an explicit name that is not the
+// viewer never defaults into My view, and a row whose contributor cannot
+// be determined stays out of My view (Club view still shows it).
+export type ContributionViewer = { id?: string | null; email?: string | null; name?: string | null; membershipId?: string | null };
+
+const normText = (value?: string | null) => value?.trim().toLowerCase() ?? "";
+const emailPrefix = (value?: string | null) => normText(value).split("@")[0] ?? "";
+
+export function contributionContributorKey(
+  item: { userId?: string | null; memberName?: string | null; memberEmail?: string | null },
+): string {
+  const email = normText(item.memberEmail);
+  if (email) return `email:${email}`;
+  const name = normText(item.memberName);
+  if (name && !/^(club\s+)?member$/.test(name)) return `name:${name}`;
+  return item.userId || "unknown";
+}
+
+function memberMatchesViewer(member: ContributionMember, viewer: ContributionViewer): boolean {
+  if (viewer.id && (member.userId === viewer.id || member.id === viewer.id)) return true;
+  if (viewer.membershipId && member.id === viewer.membershipId) return true;
+  const viewerEmail = normText(viewer.email);
+  return Boolean(viewerEmail && normText(member.email) === viewerEmail);
+}
+
+export function isOwnContribution(
+  item: { userId?: string | null; memberName?: string | null; memberEmail?: string | null; enteredById?: string | null },
+  viewer: ContributionViewer,
+  members: ContributionMember[] = [],
+): boolean {
+  const viewerEmail = normText(viewer.email);
+  const itemEmail = normText(item.memberEmail);
+  const itemName = normText(item.memberName);
+  const viewerNames = new Set([normText(viewer.name), normText(viewer.name).split(" ")[0], emailPrefix(viewer.email)].filter(Boolean));
+  for (const member of members) {
+    if (memberMatchesViewer(member, viewer)) {
+      if (viewer.id && member.userId === viewer.id) viewerNames.add(normText(member.name));
+      if (viewerEmail && normText(member.email) === viewerEmail) viewerNames.add(normText(member.name));
+      continue;
+    }
+    // Contributor fields pointing at another member beat any userId.
+    if (itemEmail && normText(member.email) === itemEmail) return false;
+    if (itemName && (normText(member.name) === itemName || emailPrefix(member.email) === itemName)) return false;
+    if (item.userId && (member.userId === item.userId || member.id === item.userId)) {
+      // userId belongs to another member; only an explicit viewer email
+      // on the row can override it.
+      return Boolean(viewerEmail && itemEmail === viewerEmail);
+    }
+  }
+  if (viewerEmail && itemEmail) return itemEmail === viewerEmail;
+  if (itemName && !/^(club\s+)?member$/.test(itemName)) {
+    // An explicit contributor name that is not the viewer is someone
+    // else's row, even when userId is the enterer (the viewer/admin).
+    return viewerNames.has(itemName);
+  }
+  if (item.userId && viewer.id && item.userId === viewer.id) return true;
+  if (item.userId && viewer.membershipId && item.userId === viewer.membershipId) return true;
+  return false;
+}
+
+// Earliest resolvable contribution day across loaded records. The period
+// navigator has no hard floor; this is the honest back-stop the UI can
+// name, and it moves earlier automatically as fuller history loads.
+export function earliestContributionDay(
+  items: Array<Pick<ContributionItem, "date" | "weekKey"> & { submittedAt?: string | null }>,
+): string | null {
+  let earliest: string | null = null;
+  for (const item of items) {
+    const day = resolveContributionDate(item).date;
+    if (day && (!earliest || day < earliest)) earliest = day;
+  }
+  return earliest;
 }

@@ -14,15 +14,23 @@ export function mergeMemberLedgerData(roster:any[],capital:any[],clubTotal:numbe
 function memberKey(value:unknown){return typeof value==="string"?value.trim().toLowerCase():"";}
 
 export function mergeMemberContributionData(roster:any[],contributions:any[],clubTotal:number|null|undefined){
-  const byId=new Map<string,number>(),byName=new Map<string,number>();
+  // Batch 15: attribute by contributor email/name first. A row an admin
+  // entered for someone else can carry the enterer's userId; crediting by
+  // userId alone put other people's contributions on the admin.
+  const totals=new Map<any,number>();
+  const credit=(member:any,amount:number)=>{if(member)totals.set(member,(totals.get(member)??0)+amount);};
   for(const item of contributions){
     const amount=typeof item.amount==="number"&&Number.isFinite(item.amount)?item.amount:0;
-    if(item.userId)byId.set(String(item.userId),(byId.get(String(item.userId))??0)+amount);
-    const name=memberKey(item.memberName);
-    if(name)byName.set(name,(byName.get(name)??0)+amount);
+    const email=memberKey(item.memberEmail),name=memberKey(item.memberName);
+    const byEmail=email?roster.find(member=>memberKey(member.email)===email):undefined;
+    const byName=!byEmail&&name?roster.find(member=>memberKey(member.name)===name||memberKey(member.email).split("@")[0]===name):undefined;
+    if(byEmail||byName){credit(byEmail??byName,amount);continue;}
+    if(name&&!/^(club\s+)?member$/.test(name))continue; // named contributor not on roster: never credit the enterer
+    const byId=item.userId?roster.find(member=>String(member.userId)===String(item.userId)||String(member.id)===String(item.userId)):undefined;
+    credit(byId,amount);
   }
   return roster.map(member=>{
-    const contributed=(member.userId?byId.get(String(member.userId)):undefined)??byName.get(memberKey(member.name));
+    const contributed=totals.get(member);
     const ownershipPercent=contributed!=null&&clubTotal?contributed/clubTotal*100:null;
     return {...member,contributionTotal:contributed??null,contributionPercent:ownershipPercent,ownershipPercent,totalValue:null};
   });

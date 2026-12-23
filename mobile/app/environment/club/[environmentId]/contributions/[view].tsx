@@ -7,8 +7,8 @@ import { ClubShell } from "@/components/club/ClubShell";
 import { ClubRow, ClubSection } from "@/components/club/ClubUI";
 import {
   ContributionPeriod, contributionIdempotencyKey, contributionInPeriod, contributionMemberName, contributionPeriodLabel,
-  contributionTotals, dateKey, isClubContributionAdmin, isConfirmedStripeContribution, resolveContributionDate,
-  shiftContributionPeriod, sortContributionsByDate, startOfContributionPeriod, stripeContributionFee, undatedContributions,
+  contributionTotals, dateKey, earliestContributionDay, isClubContributionAdmin, isConfirmedStripeContribution, isOwnContribution, resolveContributionDate,
+  shiftContributionPeriod, sortContributionsByDate, startOfContributionPeriod, undatedContributions,
 } from "@/features/club/contributions";
 import { clubCurrency } from "@/features/club/presentation";
 import { clubQueryKey } from "@/features/club/navigation";
@@ -17,6 +17,9 @@ import { clubStripePaymentState, memberStripePaymentState, mergeStripePaymentSta
 import { cosharesApi } from "@/services/api";
 import { hostedFlowService } from "@/services/hosted-flows";
 import { colors } from "@/theme/tokens";
+import { ReviewPay } from "@/components/payments/ReviewPay";
+import { CONTRIBUTION_PENDING_NOTE, contributionPayPath, contributionReview } from "@/payments/review";
+import { nativeStripeAvailable, presentContributionPaymentSheet, stripeConfig } from "@/payments/stripe-sheet";
 import { formatDay } from "@/presentation/dates";
 
 const titles: Record<string, [string, string]> = {
@@ -50,8 +53,13 @@ function PeriodControls({ period, setPeriod, anchor, setAnchor }: { period: Cont
 
 function MyView({ club }: { club: ClubHook }) {
   const data = club.data.data?.contributions, [period, setPeriod] = useState<ContributionPeriod>("week"), [anchor, setAnchor] = useState(() => startOfContributionPeriod(new Date(), "week")), identity = club.identity.data;
-  const identityName = club.members.find(item => item.userId === identity?.id)?.name ?? identity?.email.split("@")[0];
-  const items = useMemo(() => (data?.items ?? []).filter(item => item.userId === identity?.id || (!item.userId && item.memberName === identityName)), [data?.items, identity?.id, identityName]);
+  // Batch 15: My view resolves the CONTRIBUTOR, never the enterer. Rows
+  // Derrick inputted for other people carry his id as enterer while the
+  // contributor name/email names them; those stay in Club view only.
+  const roster = club.members.map(member => ({ id: member.id, userId: member.userId, name: member.name, email: member.email }));
+  const ownMember = roster.find(item => item.userId === identity?.id || (identity?.email && item.email?.toLowerCase() === identity.email.toLowerCase()));
+  const viewer = { id: identity?.id, email: identity?.email, name: ownMember?.name, membershipId: ownMember?.id };
+  const items = useMemo(() => (data?.items ?? []).filter(item => isOwnContribution(item, viewer, roster)), [data?.items, identity?.id, identity?.email, ownMember?.id, ownMember?.name, club.members]);
   const rows = sortContributionsByDate(items.filter(item => contributionInPeriod(item, anchor, period))), periodTotal = rows.reduce((sum, item) => sum + item.amount, 0), undated = undatedContributions(items), undatedTotal = undated.reduce((sum, item) => sum + item.amount, 0);
   return <><PeriodControls period={period} setPeriod={setPeriod} anchor={anchor} setAnchor={setAnchor}/><View style={s.metrics}><Metric label="SELECTED PERIOD" value={clubCurrency(rows.length ? periodTotal : null)}/><Metric label="ALL-TIME LEDGER" value={clubCurrency(data?.myTotal)} dark/></View><ClubSection title={`My records · ${rows.length}`}>{rows.length ? rows.map(item => <ContributionRow key={item.id} item={item} club={club}/>) : <ClubRow title="No records for this period" copy="No ledger-backed contributions were returned for the selected window."/>}</ClubSection>{undated.length ? <ClubSection title={`Date unavailable · ${undated.length}`}>{undated.map(item => <ContributionRow key={item.id} item={item} club={club}/>)}<ClubRow title="Not in any period total" copy={`These ${clubCurrency(undatedTotal)} in ledger records arrived without a contribution date, so they are shown here instead of being assigned to a week, month, or year. They remain part of the all-time ledger total.`}/></ClubSection> : null}</>;
 }
@@ -88,16 +96,26 @@ function SubmitWeek({ club }: { club: ClubHook }) {
     setStripeBusy(true); setStripeNote(null);
     try {
       const idempotencyKey = `club-stripe:${club.membership!.environmentId}:${ownId}:${stripeDay}:${amount}`;
-      const checkout = payment?.checkoutUrl && !stripeAmount ? { url: payment.checkoutUrl } : await cosharesApi.createClubStripeCheckout(club.membership!.environmentId, { amount, date: stripeDay, weekKey, idempotencyKey });
-      await hostedFlowService.openContributionCheckout(checkout.url);
+      // Batch 16: native Payment Sheet when the build, key, and Base44
+      // endpoint are all present; hosted checkout otherwise. Either way
+      // the contribution stays pending until the Club Ledger confirms.
+      const session = await cosharesApi.createClubStripePaymentSheet(club.membership!.environmentId, { amount, date: stripeDay, weekKey, idempotencyKey });
+      const path = contributionPayPath({ nativeStripeAvailable: nativeStripeAvailable(), publishableKey: session?.publishableKey || stripeConfig().publishableKey, paymentSheetReady: Boolean(session) });
+      if (path === "payment_sheet" && session) {
+        const outcome = await presentContributionPaymentSheet({ session, clubName: club.dashboardClub?.displayName || club.membership!.name });
+        if (outcome === "cancelled") { setStripeNote("Payment cancelled. Nothing was charged."); return; }
+      } else {
+        const checkout = payment?.checkoutUrl && !stripeAmount ? { url: payment.checkoutUrl } : await cosharesApi.createClubStripeCheckout(club.membership!.environmentId, { amount, date: stripeDay, weekKey, idempotencyKey });
+        await hostedFlowService.openContributionCheckout(checkout.url);
+      }
       setStripeDay(null);
-      setStripeNote("Checkout finished. Your contribution shows as pending until Stripe confirms it in the Club Ledger, then it is confirmed automatically.");
+      setStripeNote(CONTRIBUTION_PENDING_NOTE);
       await club.refresh();
     } catch (error) {
       Alert.alert("Stripe unavailable", error instanceof Error ? error.message : "The secure checkout could not be opened.");
     } finally { setStripeBusy(false); }
   };
-  const parsedStripe = Number(stripeAmount) || 0, fee = stripeContributionFee(parsedStripe);
+  const parsedStripe = Number(stripeAmount) || 0;
   return <>{isAdmin && eligibleMembers.length ? <><Text style={s.caption}>SUBMIT FOR</Text><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.memberChoices}>{eligibleMembers.map(member => <Pressable key={member.id} onPress={() => setTargetUserId(member.userId!)} style={[s.memberChoice, targetUserId === member.userId && s.memberChoiceOn]}><Text style={[s.memberChoiceText, targetUserId === member.userId && s.memberChoiceTextOn]}>{member.userId === ownId ? "Myself" : member.name}</Text></Pressable>)}</ScrollView></> : null}<View style={s.weekNav}><Pressable onPress={() => setStart(addDays(start, -7))} style={s.navButton}><Text style={s.navText}>‹</Text></Pressable><View><Text style={s.weekLabel}>WEEK OF</Text><Text style={s.weekTitle}>{formatDay(weekKey)}</Text></View><Pressable onPress={() => setStart(addDays(start, 7))} style={s.navButton}><Text style={s.navText}>›</Text></Pressable></View><Text style={s.status}>Status: {submission?.status ?? "draft"}{submission?.rejectionReason ? ` · ${submission.rejectionReason}` : ""}</Text><Text style={s.hint}>Tap a day to choose how to contribute — manual entry, or Stripe when verification passes.</Text>{days.map(day => { const key = dateKey(day), existing = data?.items.find(item => resolveContributionDate(item).date === key && item.userId === targetUserId); return <Pressable key={key} accessibilityRole="button" accessibilityLabel={`Contribute for ${formatDay(key)}`} disabled={locked} onPress={() => setChoiceDay(key)} style={[s.day, locked && s.disabled]}><View style={s.dayCopy}><Text style={s.dayName}>{day.toLocaleDateString(undefined, { weekday: "short" })}</Text><Text style={s.dayDate}>{formatDay(key)}</Text></View>{existing ? <Text style={s.dayExisting}>{clubCurrency(existing.amount)}{/stripe/i.test(`${existing.source ?? ""} ${existing.type ?? ""}`) ? " · Stripe" : ""}</Text> : <Text style={s.dayAdd}>＋ Add</Text>}</Pressable>; })}<Pressable disabled={locked || mutation.isPending} onPress={submit} style={[s.primary, (locked || mutation.isPending) && s.disabled]}><Text style={s.primaryText}>{mutation.isPending ? "Saving…" : "Submit week"}</Text></Pressable>
   <View style={s.payment}><Text style={s.caption}>STRIPE CONTRIBUTION</Text><Text style={s.paymentTitle}>{stripeReady ? "Verified — Stripe is available" : "Manual entry available"}</Text><Text style={s.infoCopy}>{stripeReady ? "Tap any day and choose Stripe. Payment runs through the same secure Stripe workflow as web, and the contribution lands in the Club Ledger on that day." : stripeReason}</Text>{stripeNote ? <Text style={s.infoCopy}>{stripeNote}</Text> : null}<Text style={s.legal}>CoShares does not replace Stripe or collect payment details in the native interface.</Text></View>
   <Modal visible={!!choiceDay} transparent animationType="slide" onRequestClose={() => setChoiceDay(null)}><Pressable style={s.overlay} onPress={() => setChoiceDay(null)}><SafeAreaView edges={["bottom"]} style={s.sheetSafe}><Pressable style={s.sheet} onPress={event => event.stopPropagation()}><View style={s.handle}/><Text style={s.caption}>CONTRIBUTE</Text><Text style={s.sheetTitle}>{choiceDay ? formatDay(choiceDay) : ""}</Text>
@@ -108,18 +126,16 @@ function SubmitWeek({ club }: { club: ClubHook }) {
     {!stripeReady ? <Text style={s.infoCopy}>{stripeReason}</Text> : null}
     <Pressable onPress={() => setChoiceDay(null)} style={s.cancel}><Text style={s.cancelText}>Cancel</Text></Pressable>
   </Pressable></SafeAreaView></Pressable></Modal>
-  <Modal visible={!!stripeDay} transparent animationType="slide" onRequestClose={() => !stripeBusy && setStripeDay(null)}><Pressable style={s.overlay} onPress={() => !stripeBusy && setStripeDay(null)}><SafeAreaView edges={["bottom"]} style={s.sheetSafe}><Pressable style={s.sheet} onPress={event => event.stopPropagation()}><View style={s.handle}/><Text style={s.caption}>STRIPE CONTRIBUTION</Text><Text style={s.sheetTitle}>{stripeDay ? formatDay(stripeDay) : ""}</Text>
+  <Modal visible={!!stripeDay} transparent animationType="slide" onRequestClose={() => !stripeBusy && setStripeDay(null)}><Pressable style={s.overlay} onPress={() => !stripeBusy && setStripeDay(null)}><SafeAreaView edges={["bottom"]} style={s.sheetSafe}><Pressable style={s.sheet} onPress={event => event.stopPropagation()}><ScrollView showsVerticalScrollIndicator={false}><View style={s.handle}/><Text style={s.caption}>REVIEW &amp; PAY</Text><Text style={s.sheetTitle}>{stripeDay ? formatDay(stripeDay) : ""}</Text>
     <Text style={s.sheetLabel}>Amount</Text>
     <TextInput accessibilityLabel="Stripe contribution amount" editable={!stripeBusy} keyboardType="decimal-pad" value={stripeAmount} onChangeText={setStripeAmount} placeholder="$0" placeholderTextColor={colors.muted} style={s.stripeAmount}/>
-    {parsedStripe > 0 ? <View style={s.feeBox}><Text style={s.feeLine}>Contribution {clubCurrency(parsedStripe)}</Text><Text style={s.feeLine}>Processing fee {clubCurrency(fee)}</Text><Text style={s.feeTotal}>Total charged {clubCurrency(Math.round((parsedStripe + fee) * 100) / 100)} · Club receives {clubCurrency(parsedStripe)}</Text></View> : null}
-    <Pressable disabled={stripeBusy || parsedStripe < 1} onPress={() => void payStripe()} style={[s.primary, (stripeBusy || parsedStripe < 1) && s.disabled]}><Text style={s.primaryText}>{stripeBusy ? "Opening secure checkout…" : "Continue to secure Stripe checkout"}</Text></Pressable>
-    <Text style={s.legal}>Your contribution is recorded for this day and week in the Club Ledger. It shows as pending until Stripe confirms payment, then confirmed automatically. Tapping twice cannot create two contributions.</Text>
+    {parsedStripe >= 1 ? <View style={{ marginTop: 16 }}><ReviewPay model={contributionReview({ clubName: club.dashboardClub?.displayName || club.membership!.name, amount: parsedStripe, dayLabel: formatDay(stripeDay) ?? "" })} busy={stripeBusy} onPay={() => void payStripe()}/></View> : <Text style={s.legal}>Enter at least $1.00 to review and pay. Tapping pay twice cannot create two contributions.</Text>}
     <Pressable disabled={stripeBusy} onPress={() => setStripeDay(null)} style={s.cancel}><Text style={s.cancelText}>Cancel</Text></Pressable>
-  </Pressable></SafeAreaView></Pressable></Modal>
+  </ScrollView></Pressable></SafeAreaView></Pressable></Modal>
   </>;
 }
 
-function ClubTotals({ club }: { club: ClubHook }) { const data = club.data.data?.contributions, [period, setPeriod] = useState<ContributionPeriod>("week"), [anchor, setAnchor] = useState(() => startOfContributionPeriod(new Date(), "week")), rows = useMemo(() => contributionTotals(data?.items ?? [], anchor, period), [anchor, data?.items, period]); return <><PeriodControls period={period} setPeriod={setPeriod} anchor={anchor} setAnchor={setAnchor}/><ClubSection title={`Member totals · ${rows.length}`}>{rows.length ? rows.map(row => <ClubRow key={row.userId} title={memberLabel({ userId: row.userId, memberName: row.name }, club)} copy={`${contributionPeriodLabel(anchor, period)} · ${row.count} record${row.count === 1 ? "" : "s"}`} value={clubCurrency(row.total)}/>) : <ClubRow title="No contributions" copy="No ledger records were returned for this period."/>}</ClubSection></>; }
+function ClubTotals({ club }: { club: ClubHook }) { const data = club.data.data?.contributions, [period, setPeriod] = useState<ContributionPeriod>("week"), [anchor, setAnchor] = useState(() => startOfContributionPeriod(new Date(), "week")), rows = useMemo(() => contributionTotals(data?.items ?? [], anchor, period), [anchor, data?.items, period]), earliest = earliestContributionDay(data?.items ?? []); return <><PeriodControls period={period} setPeriod={setPeriod} anchor={anchor} setAnchor={setAnchor}/>{earliest ? <Text style={s.hint}>Records loaded from {formatDay(earliest)}. Use the arrows to go back as far as records exist.</Text> : null}<ClubSection title={`Member totals · ${rows.length}`}>{rows.length ? rows.map(row => <ClubRow key={row.userId} title={memberLabel({ userId: row.userId, memberName: row.name }, club)} copy={`${contributionPeriodLabel(anchor, period)} · ${row.count} record${row.count === 1 ? "" : "s"}`} value={clubCurrency(row.total)}/>) : <ClubRow title="No contributions" copy="No ledger records were returned for this period."/>}</ClubSection></>; }
 
 function PendingApprovals({ club }: { club: ClubHook }) {
   const isAdmin = isClubContributionAdmin(club.membership?.role), data = club.data.data?.contributions, mutation = useClubMutation(club), [reasons, setReasons] = useState<Record<string, string>>({}), submitted = [...(data?.pendingApprovals ?? []), ...(data?.weekSubmissions ?? []).filter(item => item.status === "submitted")], rows = [...new Map(submitted.map(item => [`${item.userId}:${item.weekKey}`, item])).values()], reviewed = (data?.weekSubmissions ?? []).filter(item => item.status === "approved" || item.status === "rejected").slice(0, 10);

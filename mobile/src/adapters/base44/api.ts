@@ -9,6 +9,7 @@ import {sanitizeCircleDataPayload} from "../../features/circle/sanitize-circle-d
 import {recordActivity,type ActivityAction,type ActivityEnvironmentType} from "../../services/activity";
 import {resolveContributionDate} from "../../features/club/contributions";
 import {memberVerificationFrom,normalizeStripePayment} from "../../features/club/stripe-verification";
+import {parsePaymentSheetSession} from "../../payments/review";
 // Batch 10 Activity Ledger: meaningful mutations record once, here at the
 // shared API layer, after the server confirms the member action. Views are
 // recorded by screens via useActivityView. Money confirmations are
@@ -102,7 +103,14 @@ export function normalizeClubData(value:unknown,environmentId:string,resource?:s
  // entries not represented there (reversals, unmatched) so nothing the
  // server totals count vanishes and nothing double-counts.
  const mapContribution=(item:any,kind:string)=>({
-  id:String(item.id??item.entryId??item.entry_id??item.contributionId??""),userId:item.userId??item.user_id??item.memberId??item.member_id??item.contributorId??item.contributor_id??null,memberName:item.memberName??item.member_name??item.userName??item.user_name??item.contributorName??item.contributor_name??item.memberDisplayName??item.member_display_name??item.displayName??item.display_name,memberEmail:item.memberEmail??item.member_email??item.userEmail??item.user_email??item.email??null,
+  id:String(item.id??item.entryId??item.entry_id??item.contributionId??""),
+  // Batch 15: contributor identity first. Rows an admin entered for
+  // another member can carry the enterer's id in user_id; enteredById is
+  // captured separately and never used as the contributor.
+  userId:item.contributorUserId??item.contributor_user_id??item.contributorId??item.contributor_id??item.memberUserId??item.member_user_id??item.forUserId??item.for_user_id??item.targetUserId??item.target_user_id??item.beneficiaryUserId??item.beneficiary_user_id??item.userId??item.user_id??item.memberId??item.member_id??null,
+  enteredById:item.enteredById??item.entered_by_id??item.enteredBy??item.entered_by??item.createdById??item.created_by_id??item.createdBy??item.created_by??item.recordedById??item.recorded_by_id??item.recordedBy??item.recorded_by??item.submittedById??item.submitted_by_id??item.submittedBy??item.submitted_by??null,
+  weekSubmissionId:item.weekSubmissionId??item.week_submission_id??item.submissionId??item.submission_id??null,
+  memberName:item.contributorName??item.contributor_name??item.memberName??item.member_name??item.memberDisplayName??item.member_display_name??item.userName??item.user_name??item.displayName??item.display_name,memberEmail:item.contributorEmail??item.contributor_email??item.memberEmail??item.member_email??item.userEmail??item.user_email??item.email??null,
   amount:number(item.amount??item.contributionAmount??item.contribution_amount)??0,status:String(item.status??item.payment_status??item.paymentStatus??"complete"),...(()=>{const weekKey=item.weekKey??item.week_key??item.weekStart??item.week_start??item.contributionWeek??item.contribution_week??null;const resolved=resolveContributionDate({date:[item.contributionDate,item.contribution_date,item.contributionForDate,item.contribution_for_date,item.forDate,item.for_date,item.targetDate,item.target_date,item.effectiveDate,item.effective_date,item.scheduledDate,item.scheduled_date,item.valueDate,item.value_date,item.periodDate,item.period_date,item.ledgerDate,item.ledger_date,item.entryDate,item.entry_date,item.transactionDate,item.transaction_date,item.postedDate,item.posted_date,item.date],weekKey:[weekKey,item.week],entryDate:[item.createdAt,item.created_at,item.createdDate,item.created_date,item.recordedAt,item.recorded_at,item.recordedDate,item.recorded_date,item.submittedAt,item.submitted_at]});return{date:resolved.date,weekKey,dateDerivedFromWeek:resolved.derivedFromWeek,dateIsEntryDate:resolved.derivedFromEntry};})(),
   source:item.source??item.sourceType??item.source_type??item.paymentMethod??item.payment_method??(kind==="stripe"?"stripe":kind==="manual"?"manual":null),notes:item.notes??item.memo??null,type:item.type??item.entryType??item.entry_type??item.contribution_type??(kind==="ledger"?"manual":kind),
   paymentStatus:item.paymentStatus??item.payment_status??item.stripePaymentStatus??item.stripe_payment_status??null,paymentReference:item.paymentReference??item.payment_reference??item.paymentIntentId??item.payment_intent_id??item.stripe_payment_intent_id??item.checkoutSessionId??item.checkout_session_id??item.stripe_checkout_session_id??null,
@@ -135,6 +143,11 @@ export function normalizeClubData(value:unknown,environmentId:string,resource?:s
  const contributions=[...datedRows,...extraLedgerRows,...legacyRows].filter((item:any)=>{if(seenContributionIds.has(item.id))return false;seenContributionIds.add(item.id);return true;});
  const mapWeek=(item:any)=>({id:String(item.id??item.weekKey??item.week_key??""),userId:String(item.userId??item.user_id??item.memberId??item.member_id??""),userName:String(item.userName??item.user_name??item.memberName??item.member_name??"Member"),weekKey:String(item.weekKey??item.week_key??""),weekStart:String(item.weekStart??item.week_start??""),weekEnd:String(item.weekEnd??item.week_end??""),totalAmount:number(item.totalAmount??item.total_amount)??0,status:String(item.status??"draft"),isHistorical:Boolean(item.isHistorical??item.is_historical),reviewedBy:String(item.reviewedBy??item.reviewed_by??""),reviewedAt:String(item.reviewedAt??item.reviewed_at??""),rejectionReason:String(item.rejectionReason??item.rejection_reason??""),catchUpAmount:number(item.catchUpAmount??item.catch_up_amount)});
  const weekSubmissions=array(root.weekSubmissions??root.week_submissions??contributionSource.weekSubmissions).map(mapWeek).filter((item:any)=>item.id&&item.weekKey);
+ // Batch 15: a manual row that references its week submission inherits
+ // that submission's week_key — an exact linkage, never a guess by
+ // member+amount (many identical $20/$30 rows make that ambiguous).
+ const submissionWeekById=new Map(weekSubmissions.map((item:any)=>[item.id,item.weekKey]));
+ for(const item of contributions){if(item.dateIsEntryDate&&item.weekSubmissionId&&submissionWeekById.has(String(item.weekSubmissionId))){item.weekKey=submissionWeekById.get(String(item.weekSubmissionId));item.date=item.weekKey;item.dateDerivedFromWeek=true;item.dateIsEntryDate=false;}}
  const pendingApprovals=array(root.pendingApprovals??root.pending_approvals??contributionSource.pendingApprovals).map(mapWeek).filter((item:any)=>item.id&&item.weekKey);
  const catchUp=array(root.catchUp??root.catch_up??root.catchUpAmounts??root.catch_up_amounts??contributionSource.catchUp).map((item:any,index)=>({id:String(item.id??item.userId??item.user_id??index),userId:item.userId??item.user_id??item.memberId??item.member_id??null,userName:String(item.userName??item.user_name??item.memberName??item.member_name??"Member"),periodKey:String(item.periodKey??item.period_key??item.weekKey??item.week_key??""),amount:number(item.amount??item.catchUpAmount??item.catch_up_amount),status:String(item.status??"due"),asOfDate:item.asOfDate??item.as_of_date??null,notes:item.notes??null}));
  const reports=array((resource==="reports"&&rawArray)||(root.reports?.items??root.reports)).map((item:any)=>({id:String(item.id??item.reportId??""),title:String(item.title??item.reportName??"Club report"),period:item.period??item.reportingPeriod??null,status:item.status,generatedAt:item.generatedAt??item.generated_at??null,summary:item.summary??null,url:item.url??item.pdfFileUrl??item.pdf_file_url??null})).filter((item:any)=>item.id);
@@ -167,17 +180,31 @@ export function mergeClubContributionPages(first:any,pages:any[]){
  }
  return mergedAny?merged:first;
 }
+// Batch 15: page through EVERY contributions cursor until no list
+// reports hasMore, so full history loads instead of stopping at the
+// first page. Per-list cursors are sent alongside the shared cursor;
+// a repeated cursor set stops the loop instead of spinning.
+export async function fetchAllClubContributionPages(first:any,fetchNext:(body:Record<string,unknown>)=>Promise<any>){
+ const pages:any[]=[];let current=first;const seenCursorSets=new Set<string>();
+ for(let count=0;count<50;count++){
+  const cursors:Record<string,string>={};
+  for(const key of CONTRIBUTION_PAGE_KEYS){const page=current?.[key];const cursor=page&&Array.isArray(page.items)&&page.hasMore?(page.nextCursor??page.next_cursor):null;if(cursor)cursors[key]=String(cursor);}
+  const entries=Object.entries(cursors);
+  if(!entries.length)break;
+  const signature=entries.map(([key,cursor])=>`${key}:${cursor}`).sort().join("|");
+  if(seenCursorSets.has(signature))break;
+  seenCursorSets.add(signature);
+  const body:Record<string,unknown>={cursor:entries[0][1]};
+  for(const [key,cursor] of entries)body[`${key}Cursor`]=cursor;
+  current=await fetchNext(body);pages.push(current);
+ }
+ return mergeClubContributionPages(first,pages);
+}
 async function clubData(environmentId:string,resource="overview",options:{conversationId?:string}={}){
  const request={limit:200,...options,...(options.conversationId?{conversation_id:options.conversationId}:{})},first:any=await clubRead(environmentId,resource,request);
  if(resource!=="contributions")return normalizeClubData(first,environmentId,resource);
- const pages:any[]=[];let current=first;
- for(let count=0;count<19;count++){
-  const candidate=CONTRIBUTION_PAGE_KEYS.map(key=>current?.[key]).find(page=>page&&Array.isArray(page.items)&&page.hasMore&&(page.nextCursor??page.next_cursor));
-  const cursor=candidate?.nextCursor??candidate?.next_cursor;
-  if(!candidate||!cursor)break;
-  current=await clubRead(environmentId,resource,{...request,cursor});pages.push(current);
- }
- return normalizeClubData(mergeClubContributionPages(first,pages),environmentId,resource);
+ const merged=await fetchAllClubContributionPages(first,body=>clubRead(environmentId,resource,{...request,...body}));
+ return normalizeClubData(merged,environmentId,resource);
 }
 
 function circlePage(raw:any,section:string){
@@ -270,6 +297,11 @@ export const base44Api: CoSharesApi = {
   // StripeContributionModal calls, with the contribution date + week_key
   // so the ledger row lands on the right day/week. The idempotency key
   // makes a double tap one checkout, never two contributions.
+  // Batch 16: native Payment Sheet session. The Base44 endpoint creates
+  // the pending Club Ledger contribution + PaymentIntent and returns the
+  // client secret; until it exists this resolves null and the screen
+  // falls back to hosted checkout. Never client-confirms money.
+  createClubStripePaymentSheet: async (environmentId:string,input:{amount:number;date:string;weekKey:string;idempotencyKey:string}) => { try { return await withActivity(invoke("stripeContribution",{action:"create_payment_sheet",club_id:environmentId,clubId:environmentId,amount_usd:input.amount,amount:input.amount,date:input.date,contribution_date:input.date,week_key:input.weekKey,weekKey:input.weekKey,idempotency_key:input.idempotencyKey,idempotencyKey:input.idempotencyKey},(v:any)=>parsePaymentSheetSession(v)),"contribution_started","club",environmentId); } catch { return null; } },
   createClubStripeCheckout: (environmentId:string,input:{amount:number;date:string;weekKey:string;idempotencyKey:string}) => withActivity(invoke("stripeContribution",{action:"create_checkout",club_id:environmentId,clubId:environmentId,amount_usd:input.amount,amount:input.amount,date:input.date,contribution_date:input.date,week_key:input.weekKey,weekKey:input.weekKey,idempotency_key:input.idempotencyKey,idempotencyKey:input.idempotencyKey,returnUrl:"coshares://flow/callback",redirect_url:"coshares://flow/callback"},(v:any)=>{const url=v?.url??v?.checkoutUrl??v?.checkout_url;if(!url)throw new Error(v?.error||v?.message||"Stripe checkout could not be started.");return{url:String(url)};}),"contribution_started","club",environmentId),
   manageClub: (environmentId:string,body) => withActivity(invoke("mobileManageClub", {environmentId,clubId:environmentId,club_id:environmentId,...body}, v => ClubMutationSchema.parse(v)),body.action==="inviteMember"?"member_invited":body.action==="updateChecklistStep"?"settings_changed":undefined,"club",environmentId),
   circleData,

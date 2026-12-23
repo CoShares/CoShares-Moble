@@ -11,7 +11,7 @@ describe("Batch 4 device fixes",()=>{
   const privacy=read("app/privacy.tsx"),workspace=read("src/components/circle/CircleWorkspace.tsx");
   expect(privacy).toContain("panel=personal");
   expect(privacy).not.toContain("hostedFlowService");
-  expect(workspace).toContain('initialPanel={params.panel==="personal"?"personal":"menu"}');
+  expect(workspace).toContain('initialPanel={params.panel==="personal"?"personal":params.panel==="billing"?"billing":"menu"}');
   expect(workspace).toContain("saveCirclePrivacyToLedger");
   expect(workspace).not.toContain('openAccounts={()=>void open("personal")}');
  });

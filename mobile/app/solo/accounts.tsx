@@ -10,6 +10,8 @@ import {mergeBrokerages,sharedAccountCount,type PresentedBrokerage} from "@/feat
 import type {SoloBrokerageDetail} from "@/models";
 import {brokerageStartKey,startBrokerageWithRetry} from "@/services/connect-retry";
 import {formatTimestamp} from "@/presentation/dates";
+import {UpsellCard} from "@/components/upsell/UpsellCard";
+import {connectGate,eliteOffer} from "@/features/upsell/catalog";
 
 const soloKey=["v1","solo"] as const;
 type Brokerage=SoloBrokerageDetail["brokerages"][number]&PresentedBrokerage;
@@ -20,6 +22,8 @@ export default function SoloAccounts(){
  const portfolio=useQuery({queryKey:[...soloKey,"portfolio"],queryFn:()=>cosharesApi.soloPortfolio()});
  const brokerage=useQuery({queryKey:[...soloKey,"brokerage"],queryFn:cosharesApi.soloBrokerage,retry:false});
  const groups=mergeBrokerages(brokerage.data?.brokerages,portfolio.data) as Brokerage[],accountCount=groups.length?groups.flatMap(x=>x.accounts).filter(x=>x.selected).length:sharedAccountCount(portfolio.data),connected=groups.length>0||!!overview.data?.brokerage.connected;
+ const gate=connectGate(brokerage.data?.eligibility.isElite),[showElite,setShowElite]=useState(false);
+ const connectPress=()=>{if(gate==="open"){void brokerage.refetch();setShowPicker(true);}else if(gate==="paywall"){setShowElite(true);}else{void brokerage.refetch();setSyncStatus({tone:"error",text:"Checking your membership before connecting…"});}};
  const lastSynced=groups.map(x=>x.lastSynced).filter((value):value is string=>!!value).sort().at(-1)||overview.data?.brokerage.lastSynced;
  const refreshShared=async()=>{await Promise.all([queryClient.invalidateQueries({queryKey:soloKey}),overview.refetch(),portfolio.refetch(),brokerage.refetch()]);};
  const refreshAfterReturn=async()=>{for(const delay of [0,800,1800,3200]){if(delay)await wait(delay);await refreshShared();}};
@@ -30,7 +34,8 @@ export default function SoloAccounts(){
   <View style={s.hero}><View style={s.orbit}/><Text style={s.heroLabel}>CONNECTION STATUS</Text><Text style={s.heroTitle}>{portfolio.isLoading?"Refreshing…":connected?`${groups.length||1} connected ${groups.length===1?"brokerage":"brokerages"}`:"Ready when you are."}</Text><Text style={s.heroCopy}>{connected?`${accountCount} selected ${accountCount===1?"account":"accounts"} · ${portfolio.data?.holdings.total??0} holdings`:"Connect your first brokerage through the secure CoShares workflow."}</Text>{formatTimestamp(lastSynced)?<Text style={s.lastSync}>Last sync · {formatTimestamp(lastSynced)}</Text>:null}<View style={s.badge}><Text style={s.badgeText}>{connected?"Connected":"Not connected"}</Text></View></View>
   {overview.isError&&!portfolio.data?<Pressable onPress={()=>void refreshShared()} style={s.error}><Text style={s.errorText}>Unable to load brokerage status. Tap to retry.</Text></Pressable>:null}
   <View style={s.sectionRow}><Text style={s.section}>Brokerage workspace</Text><Text style={s.count}>{accountCount} {accountCount===1?"account":"accounts"}</Text></View>
-  {!connected?<Action title="Connect a Brokerage" copy="Choose a brokerage and complete its secure connection workflow." action={()=>{void brokerage.refetch();setShowPicker(true);}}/>:<>{groups.map(group=><Action key={group.id} title={group.name} copy={`${group.accounts.filter(x=>x.selected).length} selected ${group.accounts.filter(x=>x.selected).length===1?"account":"accounts"} · View account controls`} action={()=>setSelected(group)}/>)}<Action title="Connect Another Brokerage" copy={`${brokerage.data?.eligibility.tier||"Membership"} eligibility is verified by CoShares before connection.`} action={()=>setShowPicker(true)}/></>}
+  {showElite||gate==="paywall"?<UpsellCard offer={eliteOffer({context:"connect"})} dismissible={false}/>:null}
+  {!connected?<Action title="Connect a Brokerage" copy={gate==="paywall"?"Brokerage connection is included with Elite — see what it unlocks.":"Choose a brokerage and complete its secure connection workflow."} action={connectPress}/>:<>{groups.map(group=><Action key={group.id} title={group.name} copy={`${group.accounts.filter(x=>x.selected).length} selected ${group.accounts.filter(x=>x.selected).length===1?"account":"accounts"} · View account controls`} action={()=>setSelected(group)}/>)}<Action title="Connect Another Brokerage" copy={gate==="paywall"?"Connecting another brokerage is included with Elite.":"Choose a brokerage and complete its secure connection workflow."} action={connectPress}/></>}
   <Pressable accessibilityRole="button" disabled={sync.isPending} onPress={()=>sync.mutate()} style={({pressed})=>[s.sync,pressed&&s.pressed]}><Text style={s.syncText}>{sync.isPending?"Syncing…":"Sync"}</Text><Text style={s.syncArrow}>↻</Text></Pressable>
   {syncStatus?<View style={[s.status,syncStatus.tone==="error"&&s.statusError]}><Text accessibilityLiveRegion="polite" style={[s.statusText,syncStatus.tone==="error"&&s.statusTextError]}>{syncStatus.text}</Text></View>:null}{flow.isPending?<Text accessibilityLiveRegion="polite" style={s.progress}>Opening secure brokerage connection…</Text>:null}{flow.isError?<Text accessibilityRole="alert" style={s.errorText}>{flow.error.message}</Text>:null}
  </ScrollView><BrokeragePicker visible={showPicker} catalog={brokerage.data?.catalog??[]} catalogLoading={brokerage.isLoading} connectingId={connectingBrokerageId} error={flow.error?.message} close={()=>setShowPicker(false)} select={id=>flow.mutate(id)}/><BrokerSheet group={selected} close={()=>setSelected(null)} saved={async()=>{setSelected(null);await refreshShared();}}/></SafeAreaView>;

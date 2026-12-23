@@ -12,6 +12,8 @@ import type { CoachReply, CoachRequest } from "@/models/coach";
 import { useSoloCoachRefresh } from "@/features/solo/useSoloCoachRefresh";
 import {privateStorage, restoreSession} from "@/services/auth";
 import { soloConversationQuery } from "@/features/solo/conversation-query";
+import { UpsellCard } from "@/components/upsell/UpsellCard";
+import { aiCreditsOffer, eliteOffer } from "@/features/upsell/catalog";
 
 const packs=[{price:5,credits:150},{price:10,credits:350},{price:20,credits:800}];
 export default function SoloCoach(){
@@ -31,7 +33,6 @@ export default function SoloCoach(){
  const [lastReply,setLastReply]=useState<(CoachReply&{prompt:string})|null>(null);
  useEffect(()=>setLastReply(null),[params.conversationId]);
  const [controls,setControls]=useState(false);
- const [preview,setPreview]=useState<number|null>(null);
  const client=useQueryClient();
  const session=useQuery({queryKey:["session","current-user"],queryFn:restoreSession,staleTime:60_000});
  const activeUser=useRef(session.data?.id);
@@ -110,9 +111,9 @@ export default function SoloCoach(){
    <Pressable accessibilityRole="button" onPress={()=>router.push("/solo/coach-history")} style={s.row}><View><Text style={s.rowTitle}>Recent conversations</Text><Text style={s.note}>{ai.data?`${ai.data.conversations.total} saved conversations`:"Your private research history"}</Text></View><Text style={s.view}>View →</Text></Pressable>
    {ai.isError&&!ai.data?<Pressable onPress={()=>ai.refetch()}><Text style={s.error}>Credit balances unavailable. Tap to retry.</Text></Pressable>:null}
    <View style={s.balances}><View style={s.balance}><Text style={s.caption}>ELITE CREDITS</Text><Text style={s.amount}>{credits?.eliteAvailable.toLocaleString()??"—"}</Text></View><View style={s.divider}/><View style={s.balance}><Text style={s.caption}>PERSONAL CREDITS</Text><Text style={s.amount}>{credits?.purchasedAvailable.toLocaleString()??"—"}</Text></View></View>
-   <View style={s.section}><Text style={s.rowTitle}>Buy credits</Text><Text style={s.preview}>PREVIEW</Text></View>
-   <View style={s.packs}>{packs.map(pack=><Pressable key={pack.price} accessibilityRole="button" accessibilityLabel={`Preview ${pack.credits} credits for $${pack.price}`} onPress={()=>setPreview(pack.price)} style={[s.pack,preview===pack.price&&s.packSelected]}><Text style={s.packPrice}>${pack.price}</Text><Text style={s.packCredits}>{pack.credits} credits</Text><Text style={s.packAction}>Preview</Text></Pressable>)}</View>
-   <Text accessibilityLiveRegion="polite" style={s.note}>{preview?`$${preview} pack selected for preview. Purchases are coming soon; no payment or credits were changed.`:"Credit packs open in the CoShares app when billing is ready.."}</Text>
+   {(()=>{const total=credits?credits.eliteAvailable+credits.purchasedAvailable:null;const offer=aiCreditsOffer(total);return offer?<UpsellCard offer={offer}/>:null;})()}{credits&&credits.eliteAvailable===0?<UpsellCard offer={eliteOffer({context:"coach"})}/>:null}<View style={s.section}><Text style={s.rowTitle}>Buy credits</Text></View>
+   <View style={s.packs}>{packs.map(pack=><Pressable key={pack.price} accessibilityRole="button" accessibilityLabel={`See ${pack.credits} credit pack for $${pack.price} in billing`} onPress={()=>router.push("/billing" as never)} style={s.pack}><Text style={s.packPrice}>${pack.price}</Text><Text style={s.packCredits}>{pack.credits} credits</Text><Text style={s.packAction}>See in billing</Text></Pressable>)}</View>
+   <Text accessibilityLiveRegion="polite" style={s.note}>{"Credit packs and Elite options live in Membership & billing. No payment or credits change until a purchase is verified."}</Text>
    <Pressable accessibilityRole="button" onPress={()=>router.push("/solo/coach-memory")} style={s.memory}><Text style={s.view}>Memory & preferences →</Text></Pressable>
    </>:null}
  </SoloShell>;
