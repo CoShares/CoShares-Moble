@@ -11,7 +11,7 @@ describe("EAS production/TestFlight config", () => {
     expect(eas.build.production.env.EAS_BUILD_PROFILE).toBe("production");
   });
   it("production submit uses documented ascAppId only, no env, dev separate", () => {
-    expect(eas.submit.production).toEqual({ ios: { ascAppId: "6786411927" } });
+    expect(eas.submit.production).toEqual({ ios: { ascAppId: "6851399488" } });
     expect(eas.submit.production.env).toBeUndefined();
     expect(appConfig).toContain('IS_PRODUCTION ? "com.coshares.mobile" : "com.coshares.mobile.dev"');
     expect(eas.build.development.developmentClient).toBe(true);
