@@ -25,7 +25,8 @@
       "environment": "production",
       "channel": "production",
       "ios": {
-        "simulator": false
+        "simulator": false,
+        "image": "macos-sequoia-15.6-xcode-26.2"
       },
       "env": {
         "EAS_BUILD_PROFILE": "production"
@@ -40,6 +41,13 @@
       },
       "env": {
         "EAS_BUILD_PROFILE": "production"
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "ios": {
+        "ascAppId": "6786411927"
       }
     }
   }
