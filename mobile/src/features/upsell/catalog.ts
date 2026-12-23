@@ -45,7 +45,7 @@ export function eliteOffer(options: { trialEligible?: boolean; context?: "connec
     // that says trial already used / ineligible removes it for that member.
     priceLabel: options.trialEligible === false ? ELITE_PRICE_LABEL : `1 month free, then ${ELITE_PRICE_LABEL}`,
     ctaLabel: options.trialEligible === false ? "See Elite options" : "Start 1 month free",
-    route: "/billing",
+    route: "/billing?product=elite",
   };
 }
 
@@ -69,11 +69,11 @@ export function premiumCircleOffer(options: { isAdmin: boolean; circleId?: strin
     benefits: ["Performance comparison environment", "AI Coach for the group", "Leader reporting", "Room for up to 40 members"],
     priceLabel: PREMIUM_CIRCLE_PRICE_LABEL,
     ctaLabel: options.isAdmin ? "Upgrade this Circle" : "See what Premium includes",
-    route: options.circleId ? `/environment/circle/${encodeURIComponent(options.circleId)}/more?panel=billing` : "/billing",
+    route: options.circleId ? `/billing?product=premium-circle&contextId=${encodeURIComponent(options.circleId)}` : "/billing?product=premium-circle",
   };
 }
 
-export function premiumClubOffer(): UpsellOffer {
+export function premiumClubOffer(options: { clubId?: string } = {}): UpsellOffer {
   return {
     product: "premium-club",
     eyebrow: "PREMIUM CLUB",
@@ -81,8 +81,8 @@ export function premiumClubOffer(): UpsellOffer {
     copy: "Advanced Club reports, brokerage connection, and AI Coach for your Club live in Premium Club.",
     benefits: ["Advanced financial and annual reports", "Club brokerage connection", "AI Coach for the Club"],
     priceLabel: PREMIUM_CLUB_PRICE_LABEL,
-    ctaLabel: "See Premium Club plans",
-    route: "/billing",
+    ctaLabel: "Upgrade this Club",
+    route: options.clubId ? `/billing?product=premium-club&contextId=${encodeURIComponent(options.clubId)}` : "/billing?product=premium-club",
   };
 }
 

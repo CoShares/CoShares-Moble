@@ -16,7 +16,7 @@ describe("native billing safety",()=>{
   const bridge=readFileSync("src/billing/storekit.ts","utf8"),screen=readFileSync("app/billing.tsx","utf8"),config=readFileSync("app.config.ts","utf8");
   expect(bridge).toContain('requireOptionalNativeModule("ExpoIap")');
   expect(bridge).not.toMatch(/^import \{.*\} from "expo-iap";/m);
-  expect(screen).toMatch(/verifyAppleTransaction\(input\)[\s\S]+finishVerifiedTransaction\(purchase\)/);
+  expect(screen).toMatch(/verifyAppleTransaction\(input\)[\s\S]+finishVerifiedTransaction\(purchase,/);
   expect(screen).toContain("entitlementSynchronized");
   expect(config).toContain('"expo-iap"');
  });

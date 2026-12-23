@@ -357,7 +357,7 @@ export const base44Api: CoSharesApi = {
   dashboard: () => invoke("getDashboardMetrics", {}, v => DashboardResponseSchema.parse(v)),
   platformAccess: () => invoke("rbacService", { action: "check_permission", permission: "platform_admin" }, v => PlatformAccessResponseSchema.parse(v)),
   billingStatus: () => invoke("mobileGetBilling", {apiVersion:"v1"}, v => BillingStatusSchema.parse(v)),
-  verifyAppleTransaction: input => invoke("mobileManageBilling", {apiVersion:"v1",action:"verifyAppleTransaction",transaction:input}, v => AppleTransactionSyncSchema.parse(v)),
+  verifyAppleTransaction: input => invoke("mobileManageBilling", {apiVersion:"v1",action:"verifyAppleTransaction",transaction:input,recordType:input.recordType??"purchase",product:input.product??null,contextId:input.contextId??null,circleId:input.circleId??null,clubId:input.clubId??null,creditContext:input.creditContext??null,credits:input.credits??null,idempotencyKey:input.idempotencyKey}, v => AppleTransactionSyncSchema.parse(v)),
   accountDeletionStatus: () => invoke("mobileManageAccountDeletion", {apiVersion:"v1",action:"status"}, v => AccountDeletionStatusSchema.parse(v)),
   manageAccountDeletion: input => withActivity(invoke("mobileManageAccountDeletion", {apiVersion:"v1",...input}, v => AccountDeletionActionSchema.parse(v)),input.action==="confirmDeletion"?"account_deletion_requested":undefined,"account"),
   portfolio: (ref: EnvironmentRef) => invoke("mobileEnvironmentRead", { apiVersion: "v1", operation: "portfolio", ref }, v => PortfolioDtoSchema.parse(v)),

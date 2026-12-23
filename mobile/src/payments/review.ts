@@ -127,11 +127,11 @@ export function premiumClubReview(): ReviewModel {
   });
 }
 
-export function creditPackReview(pack: { price: number; credits: number }): ReviewModel {
+export function creditPackReview(pack: { price: number; credits: number }, context?: string): ReviewModel {
   return {
     title: "Order summary",
     badge: "One-time",
-    lines: [{ label: `${pack.credits} AI Coach credits`, detail: "Added to your balance after Apple confirms payment", amount: pack.price }],
+    lines: [{ label: `${pack.credits} AI Coach credits`, detail: context ? `Added to your ${context} balance after Apple confirms payment` : "Added to your balance after Apple confirms payment", amount: pack.price }],
     total: pack.price,
     totalLabel: "Total due today",
     note: "Payment is charged to your Apple ID at confirmation. Credits are added once CoShares verifies the purchase — never from the app alone.",

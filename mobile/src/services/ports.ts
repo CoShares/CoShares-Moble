@@ -6,7 +6,7 @@ export type SoloSettingsChange={soloProfileId:string;displayName:string;investme
 export type OpportunityChange={soloProfileId:string;opportunityId?:string;title:string;notes:string;status:string};
 export type ThesisChange={soloProfileId:string;ticker:string;companyName:string;summary:string;status:string};
 export type PermissionChange={soloProfileId:string;connecttradeAiEnabled:boolean;connecttradeAiRoles:string[]};
-export type AppleTransactionInput={productId:string;transactionId:string;originalTransactionId:string|null;purchaseToken:string;environment:string|null;appAccountToken:string|null;restored:boolean};
+export type AppleTransactionInput={productId:string;transactionId:string;originalTransactionId:string|null;purchaseToken:string;environment:string|null;appAccountToken:string|null;restored:boolean;recordType?:string;product?:string|null;contextId?:string|null;circleId?:string|null;clubId?:string|null;creditContext?:string|null;credits?:number|null;idempotencyKey?:string};
 export type HostedFlowResult={status:"returned"|"cancelled"};
 export interface CoSharesApi {
  bootstrap():Promise<M["bootstrap"]>;

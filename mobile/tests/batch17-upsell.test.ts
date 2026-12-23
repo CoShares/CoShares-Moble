@@ -18,7 +18,7 @@ describe("Batch 17 general upsell", () => {
     expect(connectGate(undefined)).toBe("checking");
     expect(connectGate(null)).toBe("checking");
     const accounts = read("app/solo/accounts.tsx");
-    expect(accounts).toContain("connectGate(brokerage.data?.eligibility.isElite)");
+    expect(accounts).toContain("resolveElite");expect(accounts).toContain("connectGate(elite?true");
     expect(accounts).toContain('eliteOffer({context:"connect"})');
   });
 
@@ -27,13 +27,13 @@ describe("Batch 17 general upsell", () => {
     expect(eliteOffer().copy).toContain("Start with 1 month free");
     expect(eliteOffer({ trialEligible: false }).priceLabel).toBe("$5/month");
     expect(eliteOffer({ trialEligible: false }).copy).not.toContain("free");
-    expect(eliteOffer().route).toBe("/billing");
+    expect(eliteOffer().route).toBe("/billing?product=elite");
   });
 
   it("Premium Circle teaser: admin upgrade path, member ask-admin copy, recorded price", () => {
     const admin = premiumCircleOffer({ isAdmin: true, circleId: "c1" });
     expect(admin.ctaLabel).toBe("Upgrade this Circle");
-    expect(admin.route).toContain("panel=billing");
+    expect(admin.route).toContain("/billing?product=premium-circle");
     expect(admin.priceLabel).toContain("$25/month");
     expect(admin.benefits.join(" ")).toMatch(/comparison/i);
     const member = premiumCircleOffer({ isAdmin: false, circleId: "c1" });
@@ -48,7 +48,7 @@ describe("Batch 17 general upsell", () => {
     expect(offer.priceLabel).toBe("$25/month");
     expect(JSON.stringify(offer)).not.toMatch(/\$20/);
     expect(read("src/components/club/ClubReportStudio.tsx")).toContain("clubPremiumOffer()");
-    expect(read("app/environment/club/[environmentId]/accounts.tsx")).toContain("clubPremiumOffer()");
+    expect(read("app/environment/club/[environmentId]/accounts.tsx")).toContain("clubPremiumOffer({clubId:environmentId})");
   });
 
   it("AI credits: upsell only when low or empty, recorded pack prices", () => {
@@ -70,7 +70,7 @@ describe("Batch 17 general upsell", () => {
   it("audit dead ends fixed", () => {
     const detail = read("app/solo/[detail].tsx");
     expect(detail).not.toContain("added in a later release");
-    expect(detail).toContain('router.push("/billing" as never)');
+    expect(detail).toContain('router.push("/billing?product=elite" as never)');
     const dashboard = read("app/(tabs)/index.tsx");
     expect(dashboard).not.toContain("Connect a brokerage account on CoShares web");
     expect(dashboard).toContain("Connect a brokerage in the app with Elite");
