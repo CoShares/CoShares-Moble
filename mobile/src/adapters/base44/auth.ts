@@ -26,13 +26,15 @@ async function randomState() {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-// Web has no /login route; Base44 hosted login intercepts it and drops
-// from_url, stranding the member on the web dashboard. The real sign-in
-// route is /auth/login (MobileLoginEntry). Rewrite defensively so a stale
-// EXPO_PUBLIC_*_LOGIN_URL env value cannot reintroduce the bug.
+// Canonical hosted sign-in is https://co-shares.com/login (Base44 form;
+// live Sign In button opens it and it retains from_url on arrival).
+// /auth/login is a web component that sends members to /app/dashboard and
+// strands native sign-in in the browser (Batch 19 regression). Canonicalize
+// defensively so a stale EXPO_PUBLIC_*_LOGIN_URL cannot reintroduce it.
 export function resolveLoginUrl(loginUrl: string) {
   const url = new URL(loginUrl);
-  if (url.pathname === "/login" || url.pathname === "/login/") url.pathname = "/auth/login";
+  if (url.pathname === "/auth/login" || url.pathname === "/auth/login/") url.pathname = "/login";
+  if (url.hostname === "www.co-shares.com" && url.pathname === "/login") url.hostname = "co-shares.com";
   return url;
 }
 
