@@ -6,7 +6,8 @@ describe("native billing safety",()=>{
  it("requires a UUID account token and explicit verification readiness",()=>{
   const base={subscription:{tier:"free",status:"active",provider:"none",sponsored:false},elite:{eligible:true,trialEligible:true,trialUsed:false},storeKit:{enabled:true,verificationReady:true,canPurchase:true,productIds:["com.coshares.elite.monthly"],appAccountToken:"550e8400-e29b-41d4-a716-446655440000"},accountDeletion:{supported:false}};
   expect(BillingStatusSchema.parse(base).storeKit.canPurchase).toBe(true);
-  expect(()=>BillingStatusSchema.parse({...base,storeKit:{...base.storeKit,appAccountToken:"user-123"}})).toThrow();
+  // Batch 23: a malformed token degrades to null, never kills the billing read.
+  expect(BillingStatusSchema.parse({...base,storeKit:{...base.storeKit,appAccountToken:"user-123"}}).storeKit.appAccountToken).toBeNull();
  });
  it("does not treat a locally successful purchase as synchronized access",()=>{
   expect(AppleTransactionSyncSchema.parse({verified:true,entitlementSynchronized:false}).entitlementSynchronized).toBe(false);

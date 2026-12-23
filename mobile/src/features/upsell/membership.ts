@@ -51,3 +51,21 @@ export function reviewPayRoute(product: ReviewProductId, context?: string): stri
 export function creditPackRoute(credits: number, context?: string): string {
   return reviewPayRoute(`credits-${credits}` as ReviewProductId, context);
 }
+
+// Batch 23: one simple workflow. Status comes from the solo/billing ledger
+// read; if neither read answered, status is UNKNOWN — never rendered as
+// Free Member (Derrick Dec 23 screenshot: both reads failed, screen showed
+// Free + Upgrade, which was a hardcoded default, not his ledger status).
+export type SoloMembershipState = "elite" | "free" | "unknown";
+export function resolveSoloMembership(input: {
+  billing?: SubscriptionLike;
+  overview?: SubscriptionLike;
+  billingAnswered?: boolean;
+  overviewAnswered?: boolean;
+}): { state: SoloMembershipState; source: "billing" | "overview" | "none" } {
+  if (isEliteSubscription(input.billing)) return { state: "elite", source: "billing" };
+  if (isEliteSubscription(input.overview)) return { state: "elite", source: "overview" };
+  if (input.billingAnswered || input.billing) return { state: "free", source: "billing" };
+  if (input.overviewAnswered || input.overview) return { state: "free", source: "overview" };
+  return { state: "unknown", source: "none" };
+}
