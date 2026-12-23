@@ -20,7 +20,7 @@ describe("Batch 24 Users Tier/Status columns",()=>{
   expect(resolveSoloMembership({billing:BillingStatusSchema.parse({}).subscription,billingAnswered:true}).state).toBe("unknown");
  });
  it("elite tier ended status is not elite",()=>{
-  expect(resolveSoloMembership({billing:{tier:"elite",status:"cancelled"}}).state).toBe("free");
+  expect(resolveSoloMembership({billing:{tier:"elite",status:"cancelled"}}).state).toBe("ended");
  });
 });
 import {SoloSubscriptionSchema} from "../contracts/v1";
@@ -29,7 +29,7 @@ describe("Batch 24 revised: mobileGetSoloData subscription",()=>{
  it("real SoloProfile columns nested in subscription",()=>{
   const s=SoloSubscriptionSchema.parse({...env,subscription:{subscription_tier:"elite",subscription_status:"active"}});
   expect(s.subscription.tier).toBe("elite");expect(s.subscription.status).toBe("active");
-  expect(resolveSoloMembership({solo:s.subscription})).toEqual({state:"elite",source:"solo"});
+  expect(resolveSoloMembership({solo:s.subscription})).toMatchObject({state:"elite",source:"solo",label:"Elite · Active",badge:"ACTIVE"});
  });
  it("columns under profile / top level / Tier-Status labels",()=>{
   for(const payload of [

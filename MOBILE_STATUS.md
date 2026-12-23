@@ -2,6 +2,13 @@
 
 Last updated: December 23, 2026
 
+## December 23: Batch 25 — membership truth (zero Base44 credits, no Base44 changes)
+
+- Derrick Dec 23 go, no Base44 changes. Solo subscription read (mobileGetSoloData subscription, Solo ledger Tier/Status) is authoritative whenever it answers; billing/overview fallback only when Solo errors or carries no Tier/Status. Solo Free/ended can no longer be overridden by older Elite data, and Solo Elite cannot be overridden by stale Free.
+- Exact status labels: trialing shows Trial (badge TRIAL, never ACTIVE), past_due/unpaid/incomplete show as attention states and do not count as Elite access, expired/canceled show ended (never Free). Hard-coded "Elite · active" removed from Billing detail and Solo More; both render the resolver label/badge/title. Unknown status offers Retry, never an upgrade pitch or Free.
+- Retry refetches the Solo subscription read (Billing banner, card action, Solo More); banner carries a plain short reason from the subscription read error when available.
+- Verification: strict TypeScript clean; full suite 606/606 across 79 files (584 Batch 24 baseline + 22 new/updated; invokes mocked). Zero Base44 credits, no live calls. Base: main 15f95be (Batch 24 merged). Device check pending Derrick merge.
+
 ## December 23: Batch 21 — Review & pay for every product (zero Base44 credits)
 
 - Derrick Dec 23: Review & pay existed only for Club contributions in practice — Billing rendered IAP cards only when StoreKit products loaded and canPurchase, so with App Store Connect products not yet live he saw only the unavailable card. Now Billing always renders a Review & pay screen per product from catalog copy: CoShares Elite (1 month free, then $5.00/mo, total due today $0.00, trial terms plain; drops to $5.00 today when trial ineligible), Premium Circle $25.00/mo, Premium Club $25.00/mo (price settled Dec 23 — Premium Club and Premium Circle are both $25), AI Coach credit packs $5/150, $10/350, $20/800. Pay buttons disabled with honest reason until Apple confirms each product; live Elite StoreKit flow unchanged when products load. Screens are screenshot-ready for App Store Connect product review; the Elite trial is the same product screenshot showing trial terms, not a separate product.

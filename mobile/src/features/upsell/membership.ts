@@ -1,6 +1,10 @@
-// Batch 22: Elite truth comes from the billing ledger first. The Solo
-// overview tier can be stale (Derrick, Dec 23: Elite in the ledger, Free
-// on screen), so it is only a fallback when billing has not answered.
+// Batch 25 (Derrick, Dec 23): membership truth. The dedicated Solo
+// subscription read (mobileGetSoloData subscription = Solo ledger
+// Tier/Status) is authoritative whenever it answers. Billing/overview are
+// fallback only when Solo errors or carries no Tier/Status — older data
+// must never override a Free or ended Solo answer. Status labels are
+// exact: a trial is Trial, expired/unpaid/incomplete are never shown as
+// Free or as Elite-active. Unknown is never Free.
 export type SubscriptionLike = {
   tier?: string | null;
   status?: string | null;
@@ -8,19 +12,111 @@ export type SubscriptionLike = {
   provider?: string | null;
 } | null | undefined;
 
-const ACTIVE = /^(active|trial|trialing|current|paid|in_trial|grace|past_due)$/i;
+const norm = (v: unknown) => String(v ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
 
+const ACCESS = new Set(["active", "trial", "trialing", "in_trial", "current", "paid", "grace"]);
+const ATTENTION = new Set(["past_due", "unpaid", "incomplete"]);
+const ENDED = new Set([
+  "expired", "canceled", "cancelled", "inactive", "ended", "revoked",
+  "deleted", "incomplete_expired", "paused",
+]);
+
+export type SoloMembershipState = "elite" | "free" | "attention" | "ended" | "unknown";
+
+const STATUS_LABEL: Record<string, string> = {
+  active: "Active", current: "Active", paid: "Active", grace: "Grace period",
+  trial: "Trial", trialing: "Trial", in_trial: "Trial",
+  past_due: "Past due", unpaid: "Unpaid", incomplete: "Incomplete",
+  incomplete_expired: "Incomplete — expired", expired: "Expired",
+  canceled: "Canceled", cancelled: "Canceled", inactive: "Inactive",
+  ended: "Ended", revoked: "Revoked", deleted: "Ended", paused: "Paused",
+  free: "Free",
+};
+
+export function statusLabel(status: string | null | undefined): string {
+  const s = norm(status);
+  if (!s) return "";
+  return STATUS_LABEL[s] ?? s.replace(/_/g, " ").replace(/^\w/, c => c.toUpperCase());
+}
+
+function tierKind(sub: SubscriptionLike): "elite" | "free" | "none" {
+  if (!sub) return "none";
+  const tier = norm(sub.tier);
+  if (tier.includes("elite") || sub.sponsored === true || norm(sub.provider) === "sponsored") return "elite";
+  if (tier) return "free";
+  return "none";
+}
+
+export function subscriptionAnswered(sub: SubscriptionLike): boolean {
+  return Boolean(norm(sub?.tier) || norm(sub?.status) || sub?.sponsored === true);
+}
+
+// Elite access right now: Elite tier with an access status. Empty Status
+// never demotes Tier=elite (Batch 24). Past due / unpaid / incomplete do
+// not count as Elite access.
 export function isEliteSubscription(sub: SubscriptionLike): boolean {
-  if (!sub) return false;
-  const tier = String(sub.tier ?? "").toLowerCase();
-  const status = String(sub.status ?? "").trim();
-  const eliteTier = tier.includes("elite") || sub.sponsored === true || sub.provider === "sponsored";
-  if (!eliteTier) return false;
-  // Batch 24: Tier + Status are the only columns that matter. Tier=elite
-  // is Elite unless Status says it ended; empty Status never demotes.
-  if (!status) return true;
-  if (/cancel|expired|inactive|ended|revoked|deleted/i.test(status)) return false;
-  return true; // any non-ended Status with Tier=elite
+  if (tierKind(sub) !== "elite") return false;
+  const s = norm(sub?.status);
+  return !s || ACCESS.has(s);
+}
+
+export type MembershipVerdict = {
+  state: SoloMembershipState;
+  tier: string;
+  status: string;
+  label: string;
+  badge: string;
+  title: string;
+};
+
+export function membershipVerdict(sub: SubscriptionLike): MembershipVerdict {
+  const tier = tierKind(sub);
+  const s = norm(sub?.status);
+  const label = statusLabel(s);
+  if (tier === "elite") {
+    if (!s || ACCESS.has(s)) {
+      const trial = s === "trial" || s === "trialing" || s === "in_trial";
+      return {
+        state: "elite", tier: "elite", status: s,
+        label: trial ? "Elite · Trial" : label ? `Elite · ${label}` : "Elite",
+        badge: trial ? "TRIAL" : "ACTIVE", title: "Elite Member",
+      };
+    }
+    if (ATTENTION.has(s)) {
+      return { state: "attention", tier: "elite", status: s, label: `Elite · ${label}`, badge: label.toUpperCase(), title: "Elite Member" };
+    }
+    if (ENDED.has(s)) {
+      return { state: "ended", tier: "elite", status: s, label: `Elite · ${label}`, badge: label.toUpperCase(), title: "Elite membership ended" };
+    }
+    return {
+      state: "unknown", tier: "elite", status: s,
+      label: label ? `Elite · ${label}` : "Status unavailable",
+      badge: "CHECK", title: "Membership status unavailable",
+    };
+  }
+  if (tier === "free") {
+    if (ATTENTION.has(s) || ENDED.has(s)) {
+      return {
+        state: ENDED.has(s) ? "ended" : "attention", tier: "free", status: s,
+        label: `Free · ${label}`, badge: label.toUpperCase(), title: "Free Member",
+      };
+    }
+    return { state: "free", tier: "free", status: s, label: "Free", badge: "FREE", title: "Free Member" };
+  }
+  return { state: "unknown", tier: "", status: s, label: "Status unavailable", badge: "RETRY", title: "Membership status unavailable" };
+}
+
+export function resolveSoloMembership(input: {
+  solo?: SubscriptionLike;
+  billing?: SubscriptionLike;
+  overview?: SubscriptionLike;
+  billingAnswered?: boolean;
+  overviewAnswered?: boolean;
+}): MembershipVerdict & { source: "solo" | "billing" | "overview" | "none" } {
+  if (subscriptionAnswered(input.solo)) return { ...membershipVerdict(input.solo), source: "solo" };
+  if (subscriptionAnswered(input.billing)) return { ...membershipVerdict(input.billing), source: "billing" };
+  if (subscriptionAnswered(input.overview)) return { ...membershipVerdict(input.overview), source: "overview" };
+  return { ...membershipVerdict(null), source: "none" };
 }
 
 export function resolveElite(input: {
@@ -29,16 +125,10 @@ export function resolveElite(input: {
   overview?: SubscriptionLike;
   brokerageEligible?: boolean | null;
 }): boolean {
-  // Batch 24: mobileGetSoloData subscription = Solo ledger Tier/Status,
-  // the source of truth. It outranks billing/overview DTOs.
-  if (isEliteSubscription(input.solo)) return true;
-  if (isEliteSubscription(input.billing)) return true;
-  if (input.brokerageEligible === true) return true;
-  // Billing answered and says not Elite: trust the ledger over a stale
-  // overview, unless the overview itself shows an active Elite grant the
-  // billing payload has not caught up with (sponsored access).
-  if (input.billing && input.overview?.sponsored !== true) return false;
-  return isEliteSubscription(input.overview);
+  if (subscriptionAnswered(input.solo)) return isEliteSubscription(input.solo);
+  if (subscriptionAnswered(input.billing)) return isEliteSubscription(input.billing);
+  if (subscriptionAnswered(input.overview)) return isEliteSubscription(input.overview);
+  return input.brokerageEligible === true;
 }
 
 export type ReviewProductId =
@@ -56,28 +146,4 @@ export function reviewPayRoute(product: ReviewProductId, context?: string): stri
 
 export function creditPackRoute(credits: number, context?: string): string {
   return reviewPayRoute(`credits-${credits}` as ReviewProductId, context);
-}
-
-// Batch 23: one simple workflow. Status comes from the solo/billing ledger
-// read; if neither read answered, status is UNKNOWN — never rendered as
-// Free Member (Derrick Dec 23 screenshot: both reads failed, screen showed
-// Free + Upgrade, which was a hardcoded default, not his ledger status).
-export type SoloMembershipState = "elite" | "free" | "unknown";
-export function resolveSoloMembership(input: {
-  solo?: SubscriptionLike;
-  billing?: SubscriptionLike;
-  overview?: SubscriptionLike;
-  billingAnswered?: boolean;
-  overviewAnswered?: boolean;
-}): { state: SoloMembershipState; source: "solo" | "billing" | "overview" | "none" } {
-  if (isEliteSubscription(input.solo)) return { state: "elite", source: "solo" };
-  if (isEliteSubscription(input.billing)) return { state: "elite", source: "billing" };
-  if (isEliteSubscription(input.overview)) return { state: "elite", source: "overview" };
-  // Batch 24: a payload that parsed but carried no Tier/Status did not
-  // answer the status question — unknown, never Free.
-  const answered=(sub:SubscriptionLike)=>Boolean(String(sub?.tier??"").trim()||String(sub?.status??"").trim());
-  if (answered(input.solo)) return { state: "free", source: "solo" };
-  if (answered(input.billing)) return { state: "free", source: "billing" };
-  if (answered(input.overview)) return { state: "free", source: "overview" };
-  return { state: "unknown", source: "none" };
 }

@@ -3,7 +3,7 @@ import { router } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SoloShell } from "@/components/solo/SoloShell";
 import { SettingsGrid, SettingsGridCard } from "@/components/settings/SettingsCards";
-import { resolveElite } from "@/features/upsell/membership";
+import { resolveElite, resolveSoloMembership } from "@/features/upsell/membership";
 import { cosharesApi as mobileApi } from "@/services/api";
 import { colors } from "@/theme/tokens";
 import { showErrorBanner } from "@/query/banner";
@@ -23,23 +23,23 @@ export default function SoloMore() {
   const connected = shared.length > 0 || !!overview.data?.brokerage.connected;
   const brokerageName = shared.map((item) => item.name).join(" + ") || overview.data?.brokerage.brokerageName || "Brokerage";
   const lastSynced = shared.map((item) => item.lastSynced).filter((value): value is string => !!value).sort().at(-1) || overview.data?.brokerage.lastSynced;
-  const elite = resolveElite({
+  const membership = resolveSoloMembership({
     solo: soloSub.data?.subscription,
     billing: billing.data?.subscription,
     overview: overview.data?.subscription,
-    brokerageEligible: brokerage.data?.eligibility.isElite,
   });
+  const elite = membership.state === "elite";
   return (
     <SoloShell active="more" eyebrow="SOLO SETTINGS" title="Your space, your terms." copy="Manage your private portfolio identity, connected accounts, and membership.">
       {showErrorBanner(overview) && showErrorBanner(brokerage) && showErrorBanner(billing) ? (
-        <Pressable onPress={() => { void overview.refetch(); void brokerage.refetch(); void billing.refetch(); }} style={styles.error}>
+        <Pressable onPress={() => { void overview.refetch(); void brokerage.refetch(); void billing.refetch(); void soloSub.refetch(); }} style={styles.error}>
           <Text style={styles.errorText}>Settings unavailable. Tap to retry.</Text>
         </Pressable>
       ) : null}
       <View style={styles.status}>
         <Text style={styles.statusLabel}>ACCOUNT STATUS</Text>
         <Text style={styles.statusValue}>{overview.isLoading && brokerage.isLoading ? "Loading…" : connected ? `${brokerageName} connected` : "No brokerage connected"}</Text>
-        <Text style={styles.statusCopy}>{formatTimestamp(lastSynced) ? `Last synced ${formatTimestamp(lastSynced)}` : elite ? "Elite membership active" : "Free membership"}</Text>
+        <Text style={styles.statusCopy}>{formatTimestamp(lastSynced) ? `Last synced ${formatTimestamp(lastSynced)}` : membership.state === "unknown" ? "Membership status unavailable" : `${membership.label} membership`}</Text>
       </View>
       <SettingsGrid>
         <SettingsGridCard
@@ -51,7 +51,7 @@ export default function SoloMore() {
         <SettingsGridCard
           glyph="◌"
           title="Billing"
-          copy={elite ? "Elite membership · active" : "Free membership · Elite options"}
+          copy={membership.state === "unknown" ? "Membership status unavailable" : `${membership.label} membership`}
           onPress={() => router.push("/solo/billing" as never)}
         />
       </SettingsGrid>
