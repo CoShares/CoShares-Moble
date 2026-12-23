@@ -7,7 +7,7 @@ import { coachRequestBody, normalizeCoachReply } from "./coach";
 import {normalizeCircleSharedData} from "../../features/circle/normalize-shared-portfolio";
 import {sanitizeCircleDataPayload} from "../../features/circle/sanitize-circle-data";
 import {recordActivity,type ActivityAction,type ActivityEnvironmentType} from "../../services/activity";
-import {resolveContributionDate} from "../../features/club/contributions";
+import {approvedContributionSum,approvedSubmissionIdSet,computeCatchUp,isApprovedContribution,isRejectedContribution,parseCatchUpPeriods,resolveContributionDate,sortContributionsByDate} from "../../features/club/contributions";
 import {memberVerificationFrom,normalizeStripePayment} from "../../features/club/stripe-verification";
 import {parsePaymentSheetSession} from "../../payments/review";
 // Batch 10 Activity Ledger: meaningful mutations record once, here at the
@@ -93,63 +93,110 @@ export function normalizeClubData(value:unknown,environmentId:string,resource?:s
  const portfolio=directPortfolio.success?directPortfolio:(mappedPortfolio??PortfolioDtoSchema.safeParse(null));
  const proposals=array(root.governance?.proposals??root.proposals).map((item:any)=>{const deadline=item.deadline??item.votingDeadline??item.closesAt??item.closes_at??null,status=String(item.status??"active").toLowerCase(),hasVote=Boolean(item.myVote?.vote??item.userVote??item.user_vote),windowOpen=!deadline||new Date(deadline).getTime()>Date.now();return {id:String(item.id??item.proposalId??""),title:String(item.title??item.name??"Proposal"),description:item.description??item.summary??null,status,deadline,yesVotes:number(item.yesVotes??item.yes_votes??item.votesYes??item.votes_yes??item.voteCounts?.yes)??0,noVotes:number(item.noVotes??item.no_votes??item.votesNo??item.votes_no??item.voteCounts?.no)??0,abstainVotes:number(item.abstainVotes??item.abstain_votes??item.votesAbstain??item.votes_abstain??item.voteCounts?.abstain)??0,userVote:item.userVote??item.user_vote??item.myVote?.vote??null,canVote:Boolean(item.canVote??item.can_vote??item.actionState?.canVote??item.action_state?.can_vote??(!hasVote&&windowOpen&&["open","active","voting"].includes(status)))};}).filter((item:any)=>item.id);
  const contributionSource=root.contributions??root;
- // Batch 14 (Derrick pasted mobileGetClubData, Dec 21 11:42 PM): the
- // contributions section returns THREE row sets — manualContributions
- // (ManualContribution, sorted by its ledger `date`), stripeContributions,
- // and ledgerEntries (LedgerEntry, the capital-ledger source of truth for
- // totals). shapeLedgerEntryDTO carries no date/week_key, so records built
- // from ledgerEntries alone can never show true weeks. Build display
- // records from the dated manual/Stripe rows first, then add ledger
- // entries not represented there (reversals, unmatched) so nothing the
- // server totals count vanishes and nothing double-counts.
- const mapContribution=(item:any,kind:string)=>({
-  id:String(item.id??item.entryId??item.entry_id??item.contributionId??""),
-  // Batch 15: contributor identity first. Rows an admin entered for
-  // another member can carry the enterer's id in user_id; enteredById is
-  // captured separately and never used as the contributor.
-  userId:item.contributorUserId??item.contributor_user_id??item.contributorId??item.contributor_id??item.memberUserId??item.member_user_id??item.forUserId??item.for_user_id??item.targetUserId??item.target_user_id??item.beneficiaryUserId??item.beneficiary_user_id??item.userId??item.user_id??item.memberId??item.member_id??null,
-  enteredById:item.enteredById??item.entered_by_id??item.enteredBy??item.entered_by??item.createdById??item.created_by_id??item.createdBy??item.created_by??item.recordedById??item.recorded_by_id??item.recordedBy??item.recorded_by??item.submittedById??item.submitted_by_id??item.submittedBy??item.submitted_by??null,
-  weekSubmissionId:item.weekSubmissionId??item.week_submission_id??item.submissionId??item.submission_id??null,
-  memberName:item.contributorName??item.contributor_name??item.memberName??item.member_name??item.memberDisplayName??item.member_display_name??item.userName??item.user_name??item.displayName??item.display_name,memberEmail:item.contributorEmail??item.contributor_email??item.memberEmail??item.member_email??item.userEmail??item.user_email??item.email??null,
-  amount:number(item.amount??item.contributionAmount??item.contribution_amount)??0,status:String(item.status??item.payment_status??item.paymentStatus??"complete"),...(()=>{const weekKey=item.weekKey??item.week_key??item.weekStart??item.week_start??item.contributionWeek??item.contribution_week??null;const resolved=resolveContributionDate({date:[item.contributionDate,item.contribution_date,item.contributionForDate,item.contribution_for_date,item.forDate,item.for_date,item.targetDate,item.target_date,item.effectiveDate,item.effective_date,item.scheduledDate,item.scheduled_date,item.valueDate,item.value_date,item.periodDate,item.period_date,item.ledgerDate,item.ledger_date,item.entryDate,item.entry_date,item.transactionDate,item.transaction_date,item.postedDate,item.posted_date,item.date],weekKey:[weekKey,item.week],entryDate:[item.createdAt,item.created_at,item.createdDate,item.created_date,item.recordedAt,item.recorded_at,item.recordedDate,item.recorded_date,item.submittedAt,item.submitted_at]});return{date:resolved.date,weekKey,dateDerivedFromWeek:resolved.derivedFromWeek,dateIsEntryDate:resolved.derivedFromEntry};})(),
-  source:item.source??item.sourceType??item.source_type??item.paymentMethod??item.payment_method??(kind==="stripe"?"stripe":kind==="manual"?"manual":null),notes:item.notes??item.memo??null,type:item.type??item.entryType??item.entry_type??item.contribution_type??(kind==="ledger"?"manual":kind),
-  paymentStatus:item.paymentStatus??item.payment_status??item.stripePaymentStatus??item.stripe_payment_status??null,paymentReference:item.paymentReference??item.payment_reference??item.paymentIntentId??item.payment_intent_id??item.stripe_payment_intent_id??item.checkoutSessionId??item.checkout_session_id??item.stripe_checkout_session_id??null,
-  referenceId:item.referenceId??item.reference_id??item.sourceId??item.source_id??item.relatedId??item.related_id??item.manualContributionId??item.manual_contribution_id??item.stripeContributionId??item.stripe_contribution_id??item.contribution_id??null,
-  memberVerified:typeof (item.memberVerified??item.member_verified)==="boolean"?(item.memberVerified??item.member_verified):null,clubVerified:typeof (item.clubVerified??item.club_verified)==="boolean"?(item.clubVerified??item.club_verified):null,
-  submittedAt:item.submittedAt??item.submitted_at??item.createdAt??item.created_date??null,approvedAt:item.approvedAt??item.approved_at??null,reviewedBy:item.reviewedBy??item.reviewed_by??null,
- });
- const rejectedStatus=(item:any)=>/reject|declin|void|cancel|fail|refund/i.test(String(item.status??""));
- const manualRows=array(root.manualContributions??contributionSource.manualContributions).filter((item:any)=>!rejectedStatus(item)).map((item:any)=>mapContribution(item,"manual")).filter((item:any)=>item.id);
- // Only settled Stripe rows are contributions; a pending checkout is not
- // money in the ledger yet and must not inflate period totals.
- const stripeRows=array(root.stripeContributions??contributionSource.stripeContributions).filter((item:any)=>/complete|paid|succeed|confirm|approv/i.test(String(item.payment_status??item.paymentStatus??item.status??""))).map((item:any)=>mapContribution(item,"stripe")).filter((item:any)=>item.id);
- const datedRows=[...manualRows,...stripeRows];
- const ledgerRows=array(root.ledgerEntries).filter((item:any)=>{const t=String(item.entry_type??item.entryType??item.type??"").toLowerCase();return !t||t==="contribution"||t==="reversal";}).map((item:any)=>mapContribution(item,"ledger")).filter((item:any)=>item.id);
- const legacyRows=datedRows.length||ledgerRows.length?[]:array(contributionSource.items??contributionSource.history??root.contributionHistory).map((item:any)=>mapContribution(item,"manual")).filter((item:any)=>item.id);
- // Dedupe ledger entries already represented by a dated row: exact
- // reference first, then a one-for-one member+amount multiset match (the
- // ledger DTO has no date to match on). Reversals are negative and never
- // match a positive dated row, so they always survive.
- const datedIds=new Set(datedRows.flatMap((item:any)=>[item.id,item.paymentReference,item.referenceId].filter(Boolean).map(String)));
- const unmatchedDated=new Map<string,number>();
- for(const item of datedRows){const key=`${item.userId??item.memberEmail??item.memberName??""}|${Math.round(item.amount*100)}`;unmatchedDated.set(key,(unmatchedDated.get(key)??0)+1);}
- const extraLedgerRows=ledgerRows.filter((item:any)=>{
-  if(datedIds.has(item.id)||(item.referenceId&&datedIds.has(String(item.referenceId)))||(item.paymentReference&&datedIds.has(String(item.paymentReference))))return false;
-  const key=`${item.userId??item.memberEmail??item.memberName??""}|${Math.round(item.amount*100)}`,left=unmatchedDated.get(key)??0;
-  if(left>0){unmatchedDated.set(key,left-1);return false;}
-  return true;
- });
- const seenContributionIds=new Set<string>();
- const contributions=[...datedRows,...extraLedgerRows,...legacyRows].filter((item:any)=>{if(seenContributionIds.has(item.id))return false;seenContributionIds.add(item.id);return true;});
+ // Batch 18 (Derrick Dec 22, mirror web exactly): ManualContribution is
+ // the one record set. Records, totals, and ownership derive from
+ // approved manual rows only (status approved, or week submission
+ // approved), grouped by user_id. Settled Stripe rows are dropped — the
+ // webhook already created their approved manual twin, which is the
+ // counted record — and pending/processing Stripe rows display as
+ // pending, never counted. LedgerEntry rows never enter the records
+ // list (reversals included: a refund deletes the manual row on web, so
+ // the manual set already reflects it). Draft/submitted rows display as
+ // pending; rejected rows are excluded. All-time totals are the
+ // approved-manual sum, never the server LedgerEntry sums.
+ const placeholders=array(root.placeholders??contributionSource.placeholders).map((item:any)=>({id:String(item.id),displayName:String(item.displayName??item.display_name??"Placeholder"),notes:String(item.notes??""),status:String(item.status??"active"),assignedUserId:item.assignedUserId??item.assigned_user_id??null,assignedUserName:item.assignedUserName??item.assigned_user_name??null}));
+ const placeholderNameById=new Map(placeholders.map((item:any)=>[item.id,item.displayName]));
  const mapWeek=(item:any)=>({id:String(item.id??item.weekKey??item.week_key??""),userId:String(item.userId??item.user_id??item.memberId??item.member_id??""),userName:String(item.userName??item.user_name??item.memberName??item.member_name??"Member"),weekKey:String(item.weekKey??item.week_key??""),weekStart:String(item.weekStart??item.week_start??""),weekEnd:String(item.weekEnd??item.week_end??""),totalAmount:number(item.totalAmount??item.total_amount)??0,status:String(item.status??"draft"),isHistorical:Boolean(item.isHistorical??item.is_historical),reviewedBy:String(item.reviewedBy??item.reviewed_by??""),reviewedAt:String(item.reviewedAt??item.reviewed_at??""),rejectionReason:String(item.rejectionReason??item.rejection_reason??""),catchUpAmount:number(item.catchUpAmount??item.catch_up_amount)});
  const weekSubmissions=array(root.weekSubmissions??root.week_submissions??contributionSource.weekSubmissions).map(mapWeek).filter((item:any)=>item.id&&item.weekKey);
- // Batch 15: a manual row that references its week submission inherits
- // that submission's week_key — an exact linkage, never a guess by
- // member+amount (many identical $20/$30 rows make that ambiguous).
- const submissionWeekById=new Map(weekSubmissions.map((item:any)=>[item.id,item.weekKey]));
- for(const item of contributions){if(item.dateIsEntryDate&&item.weekSubmissionId&&submissionWeekById.has(String(item.weekSubmissionId))){item.weekKey=submissionWeekById.get(String(item.weekSubmissionId));item.date=item.weekKey;item.dateDerivedFromWeek=true;item.dateIsEntryDate=false;}}
  const pendingApprovals=array(root.pendingApprovals??root.pending_approvals??contributionSource.pendingApprovals).map(mapWeek).filter((item:any)=>item.id&&item.weekKey);
- const catchUp=array(root.catchUp??root.catch_up??root.catchUpAmounts??root.catch_up_amounts??contributionSource.catchUp).map((item:any,index)=>({id:String(item.id??item.userId??item.user_id??index),userId:item.userId??item.user_id??item.memberId??item.member_id??null,userName:String(item.userName??item.user_name??item.memberName??item.member_name??"Member"),periodKey:String(item.periodKey??item.period_key??item.weekKey??item.week_key??""),amount:number(item.amount??item.catchUpAmount??item.catch_up_amount),status:String(item.status??"due"),asOfDate:item.asOfDate??item.as_of_date??null,notes:item.notes??null}));
+ const approvedSubmissionIds=approvedSubmissionIdSet(weekSubmissions);
+ const submissionWeekById=new Map(weekSubmissions.map((item:any)=>[item.id,item.weekKey]));
+ const mapContribution=(item:any,kind:string)=>{
+  const rawUserId=item.contributorUserId??item.contributor_user_id??item.contributorId??item.contributor_id??item.memberUserId??item.member_user_id??item.forUserId??item.for_user_id??item.targetUserId??item.target_user_id??item.beneficiaryUserId??item.beneficiary_user_id??item.userId??item.user_id??item.memberId??item.member_id??null;
+  const userId=rawUserId==null||rawUserId===""?null:String(rawUserId);
+  const weekKey=item.weekKey??item.week_key??item.weekStart??item.week_start??item.contributionWeek??item.contribution_week??null;
+  // Date authoritative; week_key only when date is absent; the entry
+  // timestamp never assigns a period (see contributions.ts).
+  const resolved=resolveContributionDate({date:[item.contributionDate,item.contribution_date,item.contributionForDate,item.contribution_for_date,item.forDate,item.for_date,item.targetDate,item.target_date,item.effectiveDate,item.effective_date,item.scheduledDate,item.scheduled_date,item.valueDate,item.value_date,item.periodDate,item.period_date,item.date],weekKey:[weekKey,item.week]});
+  const row={
+   id:String(item.id??item.entryId??item.entry_id??item.contributionId??""),
+   // Contributor identity first; enteredById is captured separately and
+   // never used as the contributor or for grouping.
+   userId,
+   enteredById:item.enteredById??item.entered_by_id??item.enteredBy??item.entered_by??item.createdById??item.created_by_id??item.createdBy??item.created_by??item.recordedById??item.recorded_by_id??item.recordedBy??item.recorded_by??item.submittedById??item.submitted_by_id??item.submittedBy??item.submitted_by??null,
+   weekSubmissionId:item.weekSubmissionId??item.week_submission_id??item.submissionId??item.submission_id??null,
+   // Placeholder names resolve by placeholder id, else the row user_name.
+   memberName:(userId&&placeholderNameById.get(userId))||item.contributorName||item.contributor_name||item.memberName||item.member_name||item.memberDisplayName||item.member_display_name||item.userName||item.user_name||item.displayName||item.display_name,
+   memberEmail:item.contributorEmail??item.contributor_email??item.memberEmail??item.member_email??item.userEmail??item.user_email??item.email??null,
+   amount:number(item.amount??item.contributionAmount??item.contribution_amount)??0,
+   status:String(item.status??item.payment_status??item.paymentStatus??""),
+   date:resolved.date,weekKey:weekKey??(resolved.derivedFromWeek?resolved.date:null),dateDerivedFromWeek:resolved.derivedFromWeek,dateIsEntryDate:false,
+   source:item.source??item.sourceType??item.source_type??item.paymentMethod??item.payment_method??(kind==="stripe"?"stripe":"manual"),notes:item.notes??item.memo??null,type:item.type??item.entryType??item.entry_type??item.contribution_type??kind,
+   paymentStatus:item.paymentStatus??item.payment_status??item.stripePaymentStatus??item.stripe_payment_status??null,paymentReference:item.paymentReference??item.payment_reference??item.paymentIntentId??item.payment_intent_id??item.stripe_payment_intent_id??item.checkoutSessionId??item.checkout_session_id??item.stripe_checkout_session_id??null,
+   referenceId:item.referenceId??item.reference_id??item.sourceId??item.source_id??item.relatedId??item.related_id??item.manualContributionId??item.manual_contribution_id??item.stripeContributionId??item.stripe_contribution_id??item.contribution_id??null,
+   memberVerified:typeof (item.memberVerified??item.member_verified)==="boolean"?(item.memberVerified??item.member_verified):null,clubVerified:typeof (item.clubVerified??item.club_verified)==="boolean"?(item.clubVerified??item.club_verified):null,
+   submittedAt:item.submittedAt??item.submitted_at??item.createdAt??item.created_date??null,approvedAt:item.approvedAt??item.approved_at??null,reviewedBy:item.reviewedBy??item.reviewed_by??null,
+   approved:false,pending:true,
+  };
+  // A manual row referencing its week submission inherits that
+  // submission's week_key when it carries no date/week of its own — an
+  // exact linkage, never a guess by member+amount.
+  if(!row.date&&row.weekSubmissionId&&submissionWeekById.has(String(row.weekSubmissionId))){
+   row.weekKey=submissionWeekById.get(String(row.weekSubmissionId));
+   row.date=row.weekKey;row.dateDerivedFromWeek=true;
+  }
+  row.approved=kind==="manual"&&isApprovedContribution(row,approvedSubmissionIds);
+  row.pending=!row.approved;
+  return row;
+ };
+ const dedupeById=(rows:any[])=>{const seen=new Set<string>();return rows.filter((item:any)=>{if(!item.id||seen.has(item.id))return false;seen.add(item.id);return true;});};
+ const manualSource=root.manualContributions??contributionSource.manualContributions;
+ const stripeSource=root.stripeContributions??contributionSource.stripeContributions;
+ const legacySource=manualSource==null&&(resource==="contributions"||root.contributions)?(contributionSource.items??contributionSource.history??root.contributionHistory):undefined;
+ const recordsLoaded=manualSource!=null||legacySource!=null;
+ const manualRows=dedupeById(array(manualSource??legacySource)
+  .filter((item:any)=>!isRejectedContribution({status:item.status??item.payment_status??item.paymentStatus}))
+  .map((item:any)=>mapContribution(item,"manual")));
+ const manualIds=new Set(manualRows.map((item:any)=>item.id));
+ // Stripe display only while pending/processing and only until its
+ // manual twin exists; settled/failed/canceled/refunded rows never show
+ // as records and never count.
+ const stripePendingRows=dedupeById(array(stripeSource)
+  .filter((item:any)=>{const status=String(item.payment_status??item.paymentStatus??item.status??"").toLowerCase();return (status==="pending"||status==="processing")&&!isRejectedContribution({status});})
+  .map((item:any)=>mapContribution(item,"stripe"))
+  .filter((item:any)=>!manualIds.has(item.id)&&!(item.referenceId&&manualIds.has(String(item.referenceId)))));
+ const contributions=sortContributionsByDate([...manualRows,...stripePendingRows]);
+ // All-time totals from the approved manual set. The club total needs
+ // only the records; my total needs the viewer id when the payload
+ // carries it (screens also compute it from their own approved rows).
+ const clubApprovedTotal=recordsLoaded?approvedContributionSum(manualRows,approvedSubmissionIds):null;
+ const viewerId=root.myUserId??root.my_user_id??root.currentUserId??root.current_user_id??root.viewerId??root.viewer_id??contributionSource.myUserId??contributionSource.my_user_id??root.me?.id??root.currentUser?.id??root.viewer?.id??null;
+ const viewerMembershipId=root.myMembershipId??root.my_membership_id??contributionSource.myMembershipId??null;
+ const myApprovedTotal=recordsLoaded&&viewerId!=null
+  ?approvedContributionSum(manualRows,approvedSubmissionIds,(item:any)=>item.userId===String(viewerId)||(viewerMembershipId!=null&&item.userId===String(viewerMembershipId)))
+  :null;
+ const myOwnershipPercent=myApprovedTotal!=null&&clubApprovedTotal?myApprovedTotal/clubApprovedTotal*100:null;
+ const overviewContributionTotal=recordsLoaded?myApprovedTotal:number(overview.contributionTotal??overview.myTotalContributed??root.myTotalContributed);
+ const overviewClubContributionTotal=recordsLoaded?clubApprovedTotal:number(overview.clubTotalContributed??root.clubTotalContributed);
+ const overviewOwnershipPercent=recordsLoaded?myOwnershipPercent:number(overview.ownershipPercent??overview.myOwnershipPct??root.myOwnershipPct);
+ // Pagination honesty: until the Base44 caps/per-list-cursor prompt
+ // runs, a capped or still-paging history surfaces as incomplete
+ // instead of flipping totals between reloads.
+ const pageIncomplete=(source:any)=>Boolean(source&&typeof source==="object"&&!Array.isArray(source)&&(source.hasMore===true||source.capped===true||source.truncated===true||(typeof source.total==="number"&&Array.isArray(source.items)&&source.total>source.items.length)));
+ const historyMayBeIncomplete=Boolean(
+  root.__historyMayBeIncomplete||root.historyMayBeIncomplete||contributionSource.historyMayBeIncomplete||
+  root.capped||root.truncated||pageIncomplete(manualSource)||pageIncomplete(stripeSource)||
+  (manualSource==null&&root.ledgerEntries!=null&&resource==="contributions"));
+ // Catch-up computed like web CatchUpTracker when the period config is
+ // in the payload; honest empty when it is absent.
+ const rawSettings=root.settings??contributionSource.settings??root.clubSettings??root.club_settings??{};
+ const contributionSettings=(rawSettings&&typeof rawSettings==="object"&&!Array.isArray(rawSettings))?{...rawSettings}:{};
+ if(contributionSettings.catch_up_periods_json===undefined){
+  const configJson=root.catch_up_periods_json??contributionSource.catch_up_periods_json??root.clubSettings?.catch_up_periods_json;
+  if(configJson!==undefined)contributionSettings.catch_up_periods_json=configJson;
+ }
+ const catchUpConfig=root.catchUpPeriods??root.catch_up_periods??contributionSource.catchUpPeriods??contributionSettings;
+ const catchUp=parseCatchUpPeriods(catchUpConfig).length?computeCatchUp(manualRows,catchUpConfig):[];
  const reports=array((resource==="reports"&&rawArray)||(root.reports?.items??root.reports)).map((item:any)=>({id:String(item.id??item.reportId??""),title:String(item.title??item.reportName??"Club report"),period:item.period??item.reportingPeriod??null,status:item.status,generatedAt:item.generatedAt??item.generated_at??null,summary:item.summary??null,url:item.url??item.pdfFileUrl??item.pdf_file_url??null})).filter((item:any)=>item.id);
  const coach=resource==="ai"?{...root,...(root.ai??{}),...(root.coach??{})}:root.coach??root.ai??{};const more=root.more??root.management??{},capitalRows=array(root.capitalAccounts),memberSource=(resource==="members"&&rawArray)||(more.members??root.members??root.clubMembers??root.club_members)||(resource==="capital"?capitalRows:undefined),authoritativeBreakdown=array(root.contributionLedger?.member_breakdown??root.contributionLedger?.memberBreakdown??root.contribution_ledger?.member_breakdown),ownershipRows=[...array(root.ownership??root.ownershipSnapshots??root.ownership_snapshots??more.ownership),...authoritativeBreakdown],ownershipByMember=latestOwnershipByMember(ownershipRows),capitalByMember=latestOwnershipByMember(capitalRows.filter((item:any)=>String(item.entityType??item.entity_type).toLowerCase()==="member"));
  const bankSource=root.bank??root.banking??root.bankAccounts??overview.bank??{},bankRows=array(bankSource.accounts??bankSource.items??bankSource),bankValue=number(overview.bankValue??overview.bankAccountValue??overview.bank_account_value??overview.totalBankBalance??overview.total_bank_balance??root.bankValue??root.bankAccountValue??root.bank_account_value??root.totalBalance??bankSource.totalValue??bankSource.total_value??bankSource.totalBalance??bankSource.total_balance)??(bankRows.length?bankRows.reduce((sum,item)=>sum+(number(item.balance??item.currentBalance??item.current_balance??item.totalValue??item.total_value)??0),0):null),portfolioValue=number(overview.portfolioValue??overview.portfolio_value??root.portfolioValue??root.portfolio_value??overview.totalValue??root.totalValue),clubTotalValue=number(overview.clubTotalValue??overview.club_total_value??overview.clubTotal??overview.totalClubValue??overview.total_club_value??root.clubTotalValue??root.club_total_value);
@@ -158,10 +205,10 @@ export function normalizeClubData(value:unknown,environmentId:string,resource?:s
   return {id:String(item.id??item.memberId??item.member_id??userId??""),userId,name:String(item.name??item.displayName??item.display_name??item.memberName??item.member_name??item.userName??item.user_name??ownership.userName??ownership.user_name??capital.memberName??(typeof email==="string"?email.split("@")[0]:null)??"Club member"),role:String(item.role??item.roleInClub??item.role_in_club??"member"),ownershipPercent,contributionPercent:number(item.contributionPercent??item.contribution_percentage??item.contributionPct??item.contribution_pct??ownership.contributionPercent??ownership.contribution_percentage??ownership.contributionPct??ownership.ownershipPct??ownership.ownership_pct)??ownershipPercent,contributionTotal:number(item.contributionTotal??item.totalContributions??item.total_contributions??item.contributedAmount??item.contributed_amount??item.currentCapital??ownership.totalContributed??ownership.total_contributed??capital.currentCapital??capital.endingCapital),totalValue:number(item.totalValue??item.total_value??item.memberValue??item.member_value??item.currentValue??item.current_value??ownership.totalValue??ownership.total_value??ownership.memberValue??ownership.member_value??ownership.currentValue??ownership.current_value),email,status:item.status??item.membershipStatus??item.membership_status??null,memberVerified:(()=>{const v=memberVerificationFrom(item);return v?v.status==="Verified":null;})(),memberVerificationStatus:memberVerificationFrom(item)?.status??null};
  }).filter((item:any)=>item.id);
  const checklist=root.checklist??(resource==="checklist"?root:{}),coachCredits=root.credits??coach.credits??{};
- return ClubDataSchema.parse({apiVersion:root.apiVersion,generatedAt:root.generatedAt,club:{id:String(identity.id??identity.clubId??root.clubId??environmentId),name:String(identity.name??identity.displayName??root.clubName??root.name??"Club"),role:String(identity.role??identity.myRole??access.role??root.role??root.roleInClub??"member"),tier:identity.tier??access.tier,capabilities:array(identity.capabilities??access.capabilities).filter((item):item is string=>typeof item==="string"),memberCount:number(overview.memberCount??identity.memberCount??identity.activeMemberCount??root.memberCount)??undefined,description:identity.description??null,status:identity.status??null,stripeVerification:(()=>{const v=identity.stripeVerification??identity.stripe_verification??root.stripeVerification??root.stripe_verification;return typeof v==="string"?v:null;})()},overview:{totalValue:number(overview.totalValue??root.totalValue),portfolioValue,bankValue,clubTotalValue,contributionTotal:number(overview.contributionTotal??overview.myTotalContributed??root.myTotalContributed),clubContributionTotal:number(overview.clubTotalContributed??root.clubTotalContributed),ownershipPercent:number(overview.ownershipPercent??overview.myOwnershipPct??root.myOwnershipPct),memberValue:number(overview.memberValue??overview.myTotalValue??root.myTotalValue),recentActivity:array(overview.recentActivity??root.recentActivity).map((item:any,index)=>({id:String(item.id??index),title:String(item.title??item.symbol??item.type??"Activity"),detail:item.detail??item.description,value:item.value??null,date:item.date??item.createdAt??null})),onboarding:[]},brokerage:root.brokerage?{connected:Boolean(root.brokerage.connected),activeSource:root.brokerage.activeSource??null,brokerageName:root.brokerage.brokerageName??null,status:root.brokerage.status??null,lastSynced:root.brokerage.lastSynced??null,accountCount:number(root.brokerage.accountCount)??0}:undefined,portfolio:portfolio.success?portfolio.data:undefined,governance:{proposals},contributions:{
-  total:number(root.clubTotalContributed??contributionSource.total),myTotal:number(root.myTotalContributed??contributionSource.myTotal),ownershipPercent:number(root.myOwnershipPct??contributionSource.ownershipPercent),items:contributions,weekSubmissions,pendingApprovals,catchUp,
-  placeholders:array(root.placeholders??contributionSource.placeholders).map((item:any)=>({id:String(item.id),displayName:String(item.displayName??item.display_name??"Placeholder"),notes:String(item.notes??""),status:String(item.status??"active"),assignedUserId:item.assignedUserId??item.assigned_user_id??null,assignedUserName:item.assignedUserName??item.assigned_user_name??null})),
-  payment:normalizeStripePayment(root),settings:root.settings??contributionSource.settings??{}
+ return ClubDataSchema.parse({apiVersion:root.apiVersion,generatedAt:root.generatedAt,club:{id:String(identity.id??identity.clubId??root.clubId??environmentId),name:String(identity.name??identity.displayName??root.clubName??root.name??"Club"),role:String(identity.role??identity.myRole??access.role??root.role??root.roleInClub??"member"),tier:identity.tier??access.tier,capabilities:array(identity.capabilities??access.capabilities).filter((item):item is string=>typeof item==="string"),memberCount:number(overview.memberCount??identity.memberCount??identity.activeMemberCount??root.memberCount)??undefined,description:identity.description??null,status:identity.status??null,stripeVerification:(()=>{const v=identity.stripeVerification??identity.stripe_verification??root.stripeVerification??root.stripe_verification;return typeof v==="string"?v:null;})()},overview:{totalValue:number(overview.totalValue??root.totalValue),portfolioValue,bankValue,clubTotalValue,contributionTotal:overviewContributionTotal,clubContributionTotal:overviewClubContributionTotal,ownershipPercent:overviewOwnershipPercent,memberValue:number(overview.memberValue??overview.myTotalValue??root.myTotalValue),recentActivity:array(overview.recentActivity??root.recentActivity).map((item:any,index)=>({id:String(item.id??index),title:String(item.title??item.symbol??item.type??"Activity"),detail:item.detail??item.description,value:item.value??null,date:item.date??item.createdAt??null})),onboarding:[]},brokerage:root.brokerage?{connected:Boolean(root.brokerage.connected),activeSource:root.brokerage.activeSource??null,brokerageName:root.brokerage.brokerageName??null,status:root.brokerage.status??null,lastSynced:root.brokerage.lastSynced??null,accountCount:number(root.brokerage.accountCount)??0}:undefined,portfolio:portfolio.success?portfolio.data:undefined,governance:{proposals},contributions:{
+  total:clubApprovedTotal,myTotal:myApprovedTotal,ownershipPercent:myOwnershipPercent,historyMayBeIncomplete,recordsLoaded,items:contributions,weekSubmissions,pendingApprovals,catchUp,
+  placeholders,
+  payment:normalizeStripePayment(root),settings:contributionSettings
  },reports,coach:{available:resource==="ai",lockedReason:coach.lockedReason??coach.locked_reason??null,clubId:coach.clubId??root.coach?.clubId??environmentId,models:array(coach.models??root.coach?.models).map((item:any)=>({id:String(item.id),label:String(item.label??item.id),creditCostPer1kTokens:number(item.creditCostPer1kTokens??item.credit_cost_per_1k_tokens)??0,isDefault:Boolean(item.isDefault??item.is_default)})),useDataAllowed:Boolean(coach.useDataAllowed??root.coach?.useDataAllowed),allowMemberClubCredits:Boolean(coach.allowMemberClubCredits??root.coach?.allowMemberClubCredits),conversations:array(root.conversations??coach.conversations).map((item:any)=>({id:String(item.id),title:String(item.title??"Conversation"),preview:item.preview??item.lastPreview??null,updatedAt:item.updatedAt??item.updated_date??null})),conversation:(root.conversation??coach.conversation)?{id:String((root.conversation??coach.conversation).id),title:String((root.conversation??coach.conversation).title??"Club conversation")}:null,messages:array(root.messages??coach.messages??root.conversation?.messages).map((item:any,index)=>({id:String(item.id??index),role:["user","assistant","system"].includes(item.role)?item.role:"assistant",content:String(item.content??item.text??""),createdAt:item.createdAt??item.created_at??null})),memory:array(root.memory??coach.memory).map((item:any)=>({id:String(item.id),content:String(item.content??item.text??""),category:item.category??null,createdAt:item.createdAt??item.created_date??null})),credits:typeof coachCredits==="object"&&coachCredits?coachCredits:{}},checklist:{steps:array(checklist.steps).map((item:any)=>({key:String(item.key),title:String(item.title??"Checklist step"),description:String(item.description??""),icon:String(item.icon??""),completed:Boolean(item.completed)})),completedCount:number(checklist.completedCount)??0,totalCount:number(checklist.totalCount)??0,completedAt:checklist.completedAt??null},more:{members,documents:array(more.documents??root.documents).map((item:any)=>({id:String(item.id),title:String(item.title??item.name??"Document"),url:item.url??null,date:item.date??item.createdAt??null})),settings:more.settings??root.settings??{},adminActions:array(more.adminActions).filter((item):item is string=>typeof item==="string")}});
 }
 function reactionSummary(contentId:string,userId:string,records:any[]){const counts={insightful:0,interesting:0,moving_forward:0},mine=records.filter(record=>record.user_id===userId);for(const record of records){const type=record.reaction_type as keyof typeof counts;if(type in counts)counts[type]++;}const selected=mine.find(record=>record.reaction_type in counts)?.reaction_type??null;return SocialReactionSummarySchema.parse({contentId,selected,counts});}
@@ -169,39 +216,61 @@ function clubRead(environmentId:string,resource:string,options:Record<string,unk
 const CONTRIBUTION_PAGE_KEYS=["manualContributions","stripeContributions","ledgerEntries","contributions"];
 function contributionPage(raw:any){for(const key of CONTRIBUTION_PAGE_KEYS){const page=raw?.[key];if(page&&typeof page==="object"&&Array.isArray(page.items))return {key,page};}return null;}
 export function mergeClubContributionPages(first:any,pages:any[]){
- const merged={...first};let mergedAny=false;
+ const merged={...first};let mergedAny=false;let incomplete=Boolean(first?.__historyMayBeIncomplete);
  for(const key of CONTRIBUTION_PAGE_KEYS){
   const firstPage=first?.[key];
   if(!firstPage||typeof firstPage!=="object"||!Array.isArray(firstPage.items))continue;
   mergedAny=true;
-  const seen=new Set<string>(),items:any[]=[];
-  for(const raw of [first,...pages]){const page=raw?.[key];if(!page||!Array.isArray(page.items))continue;for(const item of page.items){const id=String(item?.id??item?.entryId??item?.entry_id??"");if(id&&seen.has(id))continue;if(id)seen.add(id);items.push(item);}}
-  merged[key]={...firstPage,items,hasMore:false,nextCursor:null,next_cursor:null};
+  const seen=new Set<string>(),items:any[]=[];let lastPage=firstPage;
+  for(const raw of [first,...pages]){const page=raw?.[key];if(!page||!Array.isArray(page.items))continue;lastPage=page;for(const item of page.items){const id=String(item?.id??item?.entryId??item?.entry_id??"");if(id&&seen.has(id))continue;if(id)seen.add(id);items.push(item);}}
+  // Batch 18: dedupe by id across pages (shared-cursor paging repeats
+  // rows), and keep the final page's hasMore/cursor instead of claiming
+  // completeness — a still-paging list is incomplete history, surfaced
+  // honestly rather than flipping totals on the next reload.
+  const stillPaging=lastPage.hasMore===true;
+  if(stillPaging)incomplete=true;
+  merged[key]={...firstPage,items,total:typeof lastPage.total==="number"?lastPage.total:items.length,hasMore:stillPaging,nextCursor:stillPaging?(lastPage.nextCursor??lastPage.next_cursor??null):null,next_cursor:stillPaging?(lastPage.next_cursor??lastPage.nextCursor??null):null};
  }
- return mergedAny?merged:first;
+ if(incomplete)merged.__historyMayBeIncomplete=true;
+ return mergedAny||incomplete?merged:first;
 }
-// Batch 15: page through EVERY contributions cursor until no list
+// Batch 15/18: page through EVERY contributions cursor until no list
 // reports hasMore, so full history loads instead of stopping at the
-// first page. Per-list cursors are sent alongside the shared cursor;
-// a repeated cursor set stops the loop instead of spinning.
+// first page. Per-list cursors are sent alongside the shared cursor
+// (existing fetch shape, compatible until the Base44 per-list-cursor
+// prompt runs). A repeated cursor set, a page that adds no new row ids
+// (shared-cursor corruption repeating a page), or the page cap stops
+// the loop and marks history incomplete instead of spinning or
+// silently presenting a partial history as complete.
 export async function fetchAllClubContributionPages(first:any,fetchNext:(body:Record<string,unknown>)=>Promise<any>){
- const pages:any[]=[];let current=first;const seenCursorSets=new Set<string>();
+ const pages:any[]=[];let current=first;const seenCursorSets=new Set<string>();let incomplete=false;
+ const seenIds=new Set<string>();
+ const collectIds=(raw:any)=>{let added=0;for(const key of CONTRIBUTION_PAGE_KEYS){const page=raw?.[key];if(!page||!Array.isArray(page.items))continue;for(const item of page.items){const id=String(item?.id??item?.entryId??item?.entry_id??"");if(id&&!seenIds.has(`${key}:${id}`)){seenIds.add(`${key}:${id}`);added++;}}}return added;};
+ collectIds(first);
  for(let count=0;count<50;count++){
   const cursors:Record<string,string>={};
   for(const key of CONTRIBUTION_PAGE_KEYS){const page=current?.[key];const cursor=page&&Array.isArray(page.items)&&page.hasMore?(page.nextCursor??page.next_cursor):null;if(cursor)cursors[key]=String(cursor);}
   const entries=Object.entries(cursors);
   if(!entries.length)break;
   const signature=entries.map(([key,cursor])=>`${key}:${cursor}`).sort().join("|");
-  if(seenCursorSets.has(signature))break;
+  if(seenCursorSets.has(signature)){incomplete=true;break;}
   seenCursorSets.add(signature);
   const body:Record<string,unknown>={cursor:entries[0][1]};
   for(const [key,cursor] of entries)body[`${key}Cursor`]=cursor;
   current=await fetchNext(body);pages.push(current);
+  if(collectIds(current)===0){
+   const stillPaging=CONTRIBUTION_PAGE_KEYS.some(key=>current?.[key]?.hasMore===true);
+   if(stillPaging)incomplete=true;
+   break;
+  }
+  if(count===49&&CONTRIBUTION_PAGE_KEYS.some(key=>current?.[key]?.hasMore===true))incomplete=true;
  }
- return mergeClubContributionPages(first,pages);
+ const merged=mergeClubContributionPages(first,pages);
+ return incomplete?{...merged,__historyMayBeIncomplete:true}:merged;
 }
 async function clubData(environmentId:string,resource="overview",options:{conversationId?:string}={}){
- const request={limit:200,...options,...(options.conversationId?{conversation_id:options.conversationId}:{})},first:any=await clubRead(environmentId,resource,request);
+ const request={limit:200,...options,...(options.conversationId?{conversation_id:options.conversationId}:{})};
+ const first:any=await clubRead(environmentId,resource,request);
  if(resource!=="contributions")return normalizeClubData(first,environmentId,resource);
  const merged=await fetchAllClubContributionPages(first,body=>clubRead(environmentId,resource,{...request,...body}));
  return normalizeClubData(merged,environmentId,resource);

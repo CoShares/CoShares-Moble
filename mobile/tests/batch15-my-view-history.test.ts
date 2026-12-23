@@ -8,12 +8,12 @@ import {
 import { mergeMemberContributionData } from "../src/features/club/member-ledger";
 import { fetchAllClubContributionPages, normalizeClubData } from "../src/adapters/base44/api";
 
-// Batch 15 (Derrick Dec 21 11:55 PM screenshots):
-// 1. My Contributions showed infojaylonford $30 rows Derrick inputted for
-//    Jaylon — manual rows carry the ENTERER's id while the contributor
-//    name/email names Jaylon. My view resolves the contributor.
-// 2. Club Contributions data did not go before April 2025 — history must
-//    page through every cursor and the navigator has no hard floor.
+// Batch 15 (Derrick Dec 21 11:55 PM screenshots), updated Batch 18
+// (mirror web exactly): web writes the CONTRIBUTOR's user_id on every
+// manual row — an admin entering for Jaylon writes Jaylon's id, with
+// entered_by naming Derrick — so My view and totals trust user_id, and
+// name/email identity safety is only a fallback when user_id is absent.
+// History must page through every cursor; the navigator has no floor.
 const roster = [
   { id: "mem-derrick", userId: "u-derrick", name: "Derrick", email: "derrick.anderson1996@gmail.com" },
   { id: "mem-jaylon", userId: "u-jaylon", name: "Jaylon Ford", email: "infojaylonford@gmail.com" },
@@ -24,14 +24,15 @@ const payload = {
   section: "contributions", myTotalContributed: 40, clubTotalContributed: 100,
   manualContributions: { items: [
     // Derrick's own row.
-    { id: "m-own", user_id: "u-derrick", user_name: "Derrick", amount: 20, status: "complete", created_date: "2026-09-18T12:00:00Z" },
-    // Row Derrick entered FOR Jaylon: enterer id, contributor named by
-    // email-prefix name exactly as the screenshot shows.
-    { id: "m-jaylon", user_id: "u-derrick", entered_by: "u-derrick", user_name: "infojaylonford", amount: 30, status: "complete", created_date: "2026-09-18T12:00:00Z" },
+    { id: "m-own", user_id: "u-derrick", user_name: "Derrick", amount: 20, status: "approved", date: "2026-09-18", week_key: "2026-09-13", created_date: "2026-09-18T12:00:00Z" },
+    // Row Derrick entered FOR Jaylon: contributor id is Jaylon's (web
+    // target override), entered_by names Derrick.
+    { id: "m-jaylon", user_id: "u-jaylon", entered_by: "u-derrick", user_name: "infojaylonford", amount: 30, status: "approved", date: "2026-09-18", week_key: "2026-09-13", created_date: "2026-09-18T12:00:00Z" },
     // Contributor fields present: they win over user_id.
-    { id: "m-jaylon-2", user_id: "u-derrick", contributor_id: "u-jaylon", contributor_email: "infojaylonford@gmail.com", contributor_name: "Jaylon Ford", amount: 30, status: "complete", created_date: "2026-09-18T12:00:00Z" },
-    // Unknown contributor entered by Derrick: never defaults into My view.
-    { id: "m-unknown", user_id: "u-derrick", entered_by: "u-derrick", user_name: "Some Placeholder", amount: 20, status: "complete", created_date: "2026-09-18T12:00:00Z" },
+    { id: "m-jaylon-2", user_id: "u-derrick", contributor_id: "u-jaylon", contributor_email: "infojaylonford@gmail.com", contributor_name: "Jaylon Ford", amount: 30, status: "approved", date: "2026-09-18", week_key: "2026-09-13", created_date: "2026-09-18T12:00:00Z" },
+    // Placeholder contributor entered by Derrick: placeholder id, never
+    // defaults into My view, counts in Club totals under its own id.
+    { id: "m-unknown", user_id: "placeholder-1", entered_by: "u-derrick", user_name: "Some Placeholder", amount: 20, status: "approved", date: "2026-09-18", week_key: "2026-09-13", created_date: "2026-09-18T12:00:00Z" },
   ], hasMore: false, nextCursor: null },
   stripeContributions: { items: [], hasMore: false, nextCursor: null },
   ledgerEntries: { items: [], hasMore: false, nextCursor: null },
@@ -53,15 +54,17 @@ describe("Batch 15 · My view shows only my records", () => {
     expect(mine.map(i => i.id)).toEqual(["m-own"]);
   });
 
-  it("Club totals still include everyone, grouped by contributor", () => {
+  it("Club totals include everyone, grouped by user_id only", () => {
     const totals = contributionTotals(items, new Date("2026-09-15T12:00:00"), "month");
-    const byName = Object.fromEntries(totals.map(t => [t.name, t.total]));
-    expect(byName["Derrick"]).toBe(20);
-    expect((byName["infojaylonford"] ?? 0) + (byName["Jaylon Ford"] ?? 0)).toBe(60);
+    const byUser = Object.fromEntries(totals.map(t => [t.userId, t.total]));
+    expect(byUser["u-derrick"]).toBe(20);
+    expect(byUser["u-jaylon"]).toBe(60); // one group, not split by name spelling
+    expect(byUser["placeholder-1"]).toBe(20);
+    expect(totals).toHaveLength(3);
     expect(totals.reduce((s, t) => s + t.total, 0)).toBe(100);
   });
 
-  it("member ledger credits the contributor, not the enterer", () => {
+  it("member ledger credits the contributor user_id, not the enterer", () => {
     const merged = mergeMemberContributionData(roster, items, 100);
     expect(merged.find(m => m.userId === "u-derrick")!.contributionTotal).toBe(20);
     expect(merged.find(m => m.userId === "u-jaylon")!.contributionTotal).toBe(60);
@@ -85,9 +88,9 @@ describe("Batch 15 · history before April 2025", () => {
 
   it("2024 and early-2025 records land in their periods with correct totals", () => {
     const rows = [
-      { id: "a", user_id: "u-derrick", user_name: "Derrick", amount: 25, date: "2024-11-10", week_key: "2024-11-10", status: "complete" },
-      { id: "b", user_id: "u-jaylon", user_name: "Jaylon Ford", amount: 30, date: "2025-02-16", week_key: "2025-02-16", status: "complete" },
-      { id: "c", user_id: "u-derrick", user_name: "Derrick", amount: 20, date: "2025-04-06", week_key: "2025-04-06", status: "complete" },
+      { id: "a", user_id: "u-derrick", user_name: "Derrick", amount: 25, date: "2024-11-10", week_key: "2024-11-10", status: "approved" },
+      { id: "b", user_id: "u-jaylon", user_name: "Jaylon Ford", amount: 30, date: "2025-02-16", week_key: "2025-02-16", status: "approved" },
+      { id: "c", user_id: "u-derrick", user_name: "Derrick", amount: 20, date: "2025-04-06", week_key: "2025-04-06", status: "approved" },
     ];
     const result = normalizeClubData({
       section: "contributions", myTotalContributed: 45, clubTotalContributed: 75,
@@ -105,7 +108,7 @@ describe("Batch 15 · history before April 2025", () => {
   it("more than 200 manual rows page through every cursor", async () => {
     const all = Array.from({ length: 450 }, (_, i) => ({
       id: `m-${i}`, user_id: "u-derrick", user_name: "Derrick", amount: 10,
-      date: i < 50 ? "2024-06-02" : "2026-06-07", week_key: i < 50 ? "2024-06-02" : "2026-06-07", status: "complete",
+      date: i < 50 ? "2024-06-02" : "2026-06-07", week_key: i < 50 ? "2024-06-02" : "2026-06-07", status: "approved",
     }));
     const page = (start: number) => ({
       manualContributions: {
@@ -140,8 +143,8 @@ describe("Batch 15 · history before April 2025", () => {
     const result = normalizeClubData({
       section: "contributions",
       manualContributions: { items: [
-        { id: "m-linked", user_id: "u-derrick", user_name: "Derrick", amount: 20, status: "complete", week_submission_id: "sub-1", created_date: "2026-09-18T12:00:00Z" },
-        { id: "m-unlinked", user_id: "u-derrick", user_name: "Derrick", amount: 20, status: "complete", created_date: "2026-09-18T12:00:00Z" },
+        { id: "m-linked", user_id: "u-derrick", user_name: "Derrick", amount: 20, status: "approved", week_submission_id: "sub-1", created_date: "2026-09-18T12:00:00Z" },
+        { id: "m-unlinked", user_id: "u-derrick", user_name: "Derrick", amount: 20, status: "approved", created_date: "2026-09-18T12:00:00Z" },
       ], hasMore: false, nextCursor: null },
       stripeContributions: { items: [], hasMore: false, nextCursor: null },
       ledgerEntries: { items: [], hasMore: false, nextCursor: null },
@@ -153,6 +156,9 @@ describe("Batch 15 · history before April 2025", () => {
     expect(linked.date).toBe("2025-03-02");
     expect(linked.dateIsEntryDate).toBe(false);
     const unlinked = result.contributions.items.find(i => i.id === "m-unlinked")!;
-    expect(unlinked.dateIsEntryDate).toBe(true);
+    // Batch 18: no date/week/submission link = undated, never assigned
+    // to a period by its entry timestamp.
+    expect(unlinked.date).toBeNull();
+    expect(unlinked.dateIsEntryDate).toBe(false);
   });
 });

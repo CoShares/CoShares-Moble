@@ -1,4 +1,5 @@
 import {hasPlaceholderPerformanceRows} from "../features/circle/comparison";
+import {approvedContributionSum} from "../features/club/contributions";
 type RecordLike=Record<string,any>;
 
 function object(value:unknown):RecordLike|undefined{return value&&typeof value==="object"&&!Array.isArray(value)?value as RecordLike:undefined;}
@@ -70,15 +71,55 @@ export async function retryEmptyShell<T>(fetch:()=>Promise<T>,isShell:(value:T)=
  return value;
 }
 
+
+// Batch 18: Club contributions had no snapshot protection, so a
+// partial/empty contributions payload (shared-cursor paging, the
+// 200/100 server caps, an empty shell) overwrote verified fuller data
+// and the next reload flipped totals back. Guard: once a contributions
+// payload with loaded manual records is verified, a later payload for
+// the same Club never replaces it when it is an empty/partial shell —
+// records not loaded, zero records, materially fewer records with a
+// lower approved total, or an incomplete-history payload with fewer
+// records. A legitimate small change still lands (a refund deleting
+// one manual row, a draft removed with the approved total intact), and
+// equal/fuller payloads always land, so the guard cannot freeze data.
+function clubContributionsState(value:unknown){
+ const root=object(value),contributions=object(root?.contributions),club=object(root?.club);
+ if(!root||!contributions||!Array.isArray(contributions.items)||typeof club?.id!=="string"||!club.id)return undefined;
+ const items=contributions.items as any[];
+ return {
+  clubId:club.id,
+  recordsLoaded:contributions.recordsLoaded===true,
+  count:items.length,
+  approvedTotal:typeof contributions.total==="number"?contributions.total:approvedContributionSum(items as never),
+  incomplete:contributions.historyMayBeIncomplete===true,
+ };
+}
+function preserveClubContributions(previous:unknown,next:unknown):boolean{
+ const before=clubContributionsState(previous);
+ if(!before||!before.recordsLoaded||before.count===0)return false;
+ const after=clubContributionsState(next);
+ if(!after)return true; // shell without the contributions shape
+ if(after.clubId!==before.clubId)return false;
+ if(!after.recordsLoaded)return true;
+ if(after.count===0)return true;
+ if(after.incomplete&&!before.incomplete&&after.count<before.count)return true;
+ if(after.count<before.count*0.9&&after.approvedTotal<before.approvedTotal)return true;
+ return false;
+}
+
 /** Keep a last verified populated snapshot when an intermittent backend read
  * returns an all-zero/empty shell. This is intentionally limited to the
- * authoritative daily snapshot shapes plus the three Circle ledger shapes;
+ * authoritative daily snapshot shapes, the three Circle ledger shapes, and
+ * the Club contributions shape (row-count/approved-total guard above);
  * ordinary empty lists still update. Errors never reach here — React Query
  * keeps the last data on error — so verified data survives both. */
 export function preserveVerifiedSnapshot(previous:unknown,next:unknown){
+ if(preserveClubContributions(previous,next))return previous;
  for(const inspect of [dashboardState,bootstrapState,soloPortfolioState,...CIRCLE_INSPECTORS]){
   const before=inspect(previous),after=inspect(next);
   if(before?.populated&&after&&!after.populated)return previous;
  }
  return next;
 }
+

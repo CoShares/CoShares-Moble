@@ -141,7 +141,7 @@ describe("Batch 8 feed wiring", () => {
     // Batch 9: raw touch tracking replaced PanResponder (pinch hand-off).
     expect(viewer).toContain("onResponderTerminationRequest");
     expect(viewer).toContain('accessibilityLabel="Close photo"');
-    expect(viewer).toContain("onRequestClose");
+    expect(viewer).toContain("backDismissible"); // Android back closes via CoSharesSheet
     expect(viewer).not.toContain("from \"react-native-gesture-handler\"");
     expect(viewer).not.toContain("from \"react-native-reanimated\"");
   });

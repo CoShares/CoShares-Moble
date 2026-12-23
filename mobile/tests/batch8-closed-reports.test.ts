@@ -47,7 +47,7 @@ describe("closed positions expand filters",()=>{
   expect(modal).toContain("FlatList");
   expect(modal).toContain("initialNumToRender");
   expect(modal).toContain("windowSize");
-  expect(modal).toContain('presentationStyle="fullScreen"');
+  expect(modal).toContain('height="100%"'); // full-height CoSharesSheet (Batch 19)
   expect(modal).toContain("Winners");
   expect(modal).toContain("Search ticker or member");
   expect(hub).toContain("Expand · view all");

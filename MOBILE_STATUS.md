@@ -2,6 +2,15 @@
 
 Last updated: December 22, 2026
 
+## December 22: Batch 18 minimal — TestFlight cut (zero Base44 credits used building/testing)
+
+- Derrick Dec 22 10:43 PM ET: the combined Batch 18-25 (94 files) is overkill and risks the TestFlight date. It is PARKED, not merged. This minimal Batch 18 salvages only four fixes on top of Batch 17 (15-17 merged): contributions mirror web, shared sheet/keyboard, snapshot protection, dead creation buttons. No reporting rebuild, no comparison charts or svg, no creation flows, no environment rework, no stale-tier overhaul, no new dependencies, no native rebuild needed for this batch.
+- Contributions mirror web exactly, no web changes: approved ManualContribution rows are the one record set; totals/ownership/all-time from the approved-manual sum grouped by contributor user_id only; placeholder rows count once in the club total and credit nobody until web assignment moves them to the real user_id (no phantom placeholder group); Stripe rows pending-display only (the webhook's approved manual twin is the counted record); LedgerEntry rows out of records; draft/submitted pending, never counted; date is period truth, week_key never moves a row; catch-up computed like web; reload-identical totals. Full history still needs the Base44 DTO/caps/cursors prompt (prompt 1 from the parked delivery) — not required to ship this batch, totals label incomplete history honestly.
+- Shared sheet: one CoSharesSheet (RN core) for grab-bar modals — keyboard avoidance inside the modal so the input rides above the keys on the same plane (contribution amount, feed Refine filters), swipe-down dismiss on the grab bar, Done bar for decimal pads. Report preview pageSheets keep their close button.
+- Snapshot protection: a partial/empty Club contributions payload never overwrites verified fuller data; equal/fuller payloads and other Clubs land normally.
+- Start a club / Create a circle: no longer dead. They read "on web" and open co-shares.com; creation flow stays parked until after TestFlight.
+- Verification: strict TypeScript clean; full suite 551/551 across 74 files (526 Batch 17 baseline + 25 new/updated; invokes mocked). Zero Base44 credits. Zip verified over a copy of the Batch 17 tree (private repo, no fresh-clone claim). Device check pending Derrick merge.
+
 ## December 22: Batch 17 — general upsell where applicable (zero Base44 credits used building/testing)
 
 - Derrick: general upsell across products, luxurious/clean/simple, quiet inline cards over interruptive modals. One catalog (src/features/upsell/catalog.ts) + one UpsellCard surface (ivory, deep green, one value line, one button, dismissible) now teach before every wall.

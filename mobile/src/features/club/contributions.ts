@@ -4,6 +4,16 @@ export type ContributionPeriod = "week" | "month" | "year";
 export type ContributionItem = ClubData["contributions"]["items"][number];
 type ContributionMember = { id: string; userId?: string | null; name: string; email?: string | null };
 
+// Batch 18 (Derrick Dec 22, mirror web exactly): ManualContribution is the
+// one contribution record set, exactly as web useClubFinancials derives
+// it. Totals and ownership count APPROVED manual rows only (status
+// approved, or the row's week submission approved), grouped by user_id
+// only. Stripe rows are pending/processing display only — a settled
+// Stripe contribution already has an approved manual twin the webhook
+// created, and that twin is the counted record. LedgerEntry rows never
+// enter the records list. Draft/submitted rows display as pending and
+// never enter a total; rejected rows are excluded entirely.
+
 export function isClubContributionAdmin(role?: string | null) {
   return /admin|owner/i.test(role ?? "");
 }
@@ -36,7 +46,61 @@ export function contributionPeriodLabel(value: Date, period: ContributionPeriod)
   return String(start.getFullYear());
 }
 
-export function contributionInPeriod(item: Pick<ContributionItem, "date" | "weekKey"> & { submittedAt?: string | null; dateIsEntryDate?: boolean }, value: Date, period: ContributionPeriod) {
+const roundCents = (value: number) => Math.round(value * 100) / 100;
+const normStatus = (value?: string | null) => (value ?? "").trim().toLowerCase();
+
+// Web ManualContribution statuses are draft/submitted/approved/rejected.
+// The mobile DTO may spell the approved state complete/completed/
+// confirmed; those synonyms count as approved, nothing else does. An
+// absent or unknown status is never counted — it displays as pending.
+const APPROVED_STATUSES = new Set(["approved", "complete", "completed", "confirmed", "paid", "succeeded"]);
+const REJECTED_STATUSES = new Set(["rejected", "declined", "void", "voided", "cancelled", "canceled", "failed", "refunded"]);
+
+export type ApprovableContribution = {
+  status?: string | null;
+  weekSubmissionId?: string | null;
+  approved?: boolean;
+  pending?: boolean;
+};
+
+export function isRejectedContribution(item: ApprovableContribution): boolean {
+  return REJECTED_STATUSES.has(normStatus(item.status));
+}
+
+export function isApprovedContribution(
+  item: ApprovableContribution,
+  approvedSubmissionIds?: ReadonlySet<string>,
+): boolean {
+  if (isRejectedContribution(item)) return false;
+  if (item.approved === true) return true;
+  if (APPROVED_STATUSES.has(normStatus(item.status))) return true;
+  return Boolean(
+    item.weekSubmissionId && approvedSubmissionIds?.has(String(item.weekSubmissionId)),
+  );
+}
+
+// Draft/submitted (and any other not-yet-approved, not-rejected) rows:
+// shown as pending, never in a total. Pending Stripe rows land here too.
+export function isPendingContribution(
+  item: ApprovableContribution,
+  approvedSubmissionIds?: ReadonlySet<string>,
+): boolean {
+  return !isRejectedContribution(item) && !isApprovedContribution(item, approvedSubmissionIds);
+}
+
+export function approvedSubmissionIdSet(
+  weekSubmissions: Array<{ id: string; status?: string | null }> = [],
+): Set<string> {
+  return new Set(
+    weekSubmissions.filter(item => normStatus(item.status) === "approved").map(item => String(item.id)),
+  );
+}
+
+export function contributionInPeriod(
+  item: Pick<ContributionItem, "date" | "weekKey"> & { dateIsEntryDate?: boolean },
+  value: Date,
+  period: ContributionPeriod,
+) {
   const resolved = resolveContributionDate(item).date;
   if (!resolved) return false;
   const date = new Date(`${resolved}T12:00:00`);
@@ -46,27 +110,81 @@ export function contributionInPeriod(item: Pick<ContributionItem, "date" | "week
   return date >= start && date < end;
 }
 
-// Ledger rows and their server-returned amounts/statuses stay authoritative.
-// This helper only groups the rows for a selected presentation window.
-export function contributionTotals(items: ContributionItem[], value: Date, period: ContributionPeriod) {
+// Member totals for one period, web-style: approved manual rows only,
+// grouped by user_id only — never email or name, which is what split one
+// person into two totals and invented phantom placeholder groups.
+// Placeholder rows group under their placeholder id like anyone else.
+// A row with no user_id cannot be attributed; it lands in one honest
+// unattributed bucket so member totals still reconcile with the period
+// total instead of vanishing or crediting the enterer.
+export function contributionTotals(
+  items: ContributionItem[],
+  value: Date,
+  period: ContributionPeriod,
+  approvedSubmissionIds?: ReadonlySet<string>,
+) {
   const totals = new Map<string, { userId: string; name: string; total: number; count: number }>();
-  for (const item of items) {
+  // Id order first so the display name picked per user_id is the same on
+  // every reload of the same data, whatever order the server sent.
+  const ordered = [...items].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  for (const item of ordered) {
+    if (!isApprovedContribution(item, approvedSubmissionIds)) continue;
     if (!contributionInPeriod(item, value, period)) continue;
-    // Batch 15: group by contributor identity (email, then name), never by
-    // a userId that may be the admin who entered the row for someone else.
-    const key = contributionContributorKey(item);
-    const current = totals.get(key) ?? { userId: item.userId || key, name: item.memberName || item.memberEmail?.split("@")[0] || "Club member", total: 0, count: 0 };
-    current.total += item.amount;
+    const key = item.userId?.trim() ? String(item.userId) : "";
+    const current = totals.get(key) ?? {
+      userId: key,
+      name: item.memberName?.trim() && !/^(club\s+)?member$/i.test(item.memberName.trim())
+        ? item.memberName.trim()
+        : "Member record unavailable",
+      total: 0,
+      count: 0,
+    };
+    if (current.name === "Member record unavailable" && item.memberName?.trim() && !/^(club\s+)?member$/i.test(item.memberName.trim())) {
+      current.name = item.memberName.trim();
+    }
+    current.total = roundCents(current.total + item.amount);
     current.count += 1;
     totals.set(key, current);
   }
-  return [...totals.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  return [...totals.values()].sort(
+    (a, b) => b.total - a.total || a.name.localeCompare(b.name) || a.userId.localeCompare(b.userId),
+  );
+}
+
+// All-time and period totals come from the same approved manual set as
+// member totals — never the server LedgerEntry sums, which disagreed
+// with the records on the same screen.
+export function approvedContributionSum(
+  items: ContributionItem[],
+  approvedSubmissionIds?: ReadonlySet<string>,
+  predicate?: (item: ContributionItem) => boolean,
+): number {
+  let total = 0;
+  for (const item of items) {
+    if (!isApprovedContribution(item, approvedSubmissionIds)) continue;
+    if (predicate && !predicate(item)) continue;
+    total += item.amount;
+  }
+  return roundCents(total);
+}
+
+export function periodApprovedTotal(
+  items: ContributionItem[],
+  value: Date,
+  period: ContributionPeriod,
+  approvedSubmissionIds?: ReadonlySet<string>,
+): number {
+  return approvedContributionSum(items, approvedSubmissionIds, item => contributionInPeriod(item, value, period));
 }
 
 export function isConfirmedStripeContribution(item: ContributionItem) {
   const stripe = /stripe/i.test(`${item.source ?? ""} ${item.type ?? ""}`);
   if (!stripe) return false;
-  return /succeeded|paid|confirmed/i.test(item.paymentStatus ?? "") && /approved|complete|completed/i.test(item.status);
+  // The counted record is the approved manual twin the Stripe webhook
+  // created on payment success; a pending/processing Stripe row is not
+  // confirmed money yet.
+  if (/pending|processing|failed|cancel|refund/i.test(item.paymentStatus ?? "")) return false;
+  return isApprovedContribution(item) || /succeeded|paid|confirmed/i.test(item.paymentStatus ?? "");
 }
 
 export function contributionIdempotencyKey(clubId: string, userId: string, date: string) {
@@ -77,7 +195,13 @@ export function contributionMemberName(
   item: Pick<ContributionItem, "userId" | "memberName" | "memberEmail">,
   members: ContributionMember[],
   viewer?: { id?: string | null; name?: string | null; email?: string | null },
+  placeholders: Array<{ id: string; displayName: string }> = [],
 ) {
+  // Placeholder names resolve by placeholder id from the placeholders
+  // list first, then the row's own user_name (non-admins may not receive
+  // the list, and their totals must still name the placeholder).
+  const placeholder = item.userId ? placeholders.find(candidate => candidate.id === item.userId) : undefined;
+  if (placeholder?.displayName?.trim()) return placeholder.displayName.trim();
   const explicit = item.memberName?.trim();
   if (explicit && !/^(club\s+)?member$/i.test(explicit)) return explicit;
   const userId = item.userId?.trim();
@@ -92,25 +216,14 @@ export function contributionMemberName(
   return "Member record unavailable";
 }
 
-// Batch 12 (Derrick Dec 21 screenshot 5): contribution records carry a
-// ledger `date` (the day the contribution is FOR) and a `week_key` (the
-// Sunday starting its week, "yyyy-MM-dd" on web). When the returned date
-// disagrees with week_key, week_key wins for grouping/display — the
-// payload's date was the entry date on backdated rows, which put 230
-// records on one day.
-//
-// Batch 13 regression fix (Derrick Dec 21 11:26 PM): the mobile
-// LedgerEntry DTO for those backdated rows carries NEITHER a ledger date
-// NOR week_key — the only date on the row is the created/entry timestamp
-// (pre-Batch-12 the adapter fell back to created_date, which is why all
-// 230 read "For 2026-11-06"). Batch 12 removed that fallback, so every
-// row resolved to null and period filtering silently dropped all of
-// them while the server all-time total still counted them. Resolution
-// order is now: true ledger date / week_key first (parsed in every
-// format the ledger has used), then the entry timestamp as an honest,
-// flagged fallback ("Recorded … · contribution date unavailable") so a
-// record the all-time total counts can never vanish from its period.
-// Rows with no usable date at all stay visible in an undated section.
+// Batch 18 date rule, mirroring web: the manual row's `date` (the day
+// the contribution is FOR) is authoritative. week_key (the Sunday
+// starting its week) is used only when date is absent. The entry/created
+// timestamp NEVER assigns a row to a period — a row with neither date
+// nor week_key is undated and shows in the undated section, exactly the
+// honest state web would have for it. (Batch 12/13 let week_key override
+// a disagreeing date and fell back to the entry date; both moved rows
+// into weeks web never put them in.)
 export type ContributionDateInput = string | number | null | undefined | ReadonlyArray<string | number | null | undefined>;
 
 function validDayKey(year: number, month: number, day: number): string | null {
@@ -168,38 +281,38 @@ function firstParseableDay(input: ContributionDateInput): string | null {
   return null;
 }
 
+
 export function resolveContributionDate(item: {
   date?: ContributionDateInput;
   weekKey?: ContributionDateInput;
   entryDate?: ContributionDateInput;
   submittedAt?: ContributionDateInput;
+  dateIsEntryDate?: boolean;
 }): { date: string | null; derivedFromWeek: boolean; derivedFromEntry: boolean } {
-  const validDay = firstParseableDay(item.date);
-  const validWeek = firstParseableDay(item.weekKey);
-  if (validDay && validWeek) {
-    const weekStart = dateKey(startOfContributionPeriod(new Date(`${validDay}T12:00:00`), "week"));
-    if (weekStart !== validWeek) return { date: validWeek, derivedFromWeek: true, derivedFromEntry: false };
-    return { date: validDay, derivedFromWeek: false, derivedFromEntry: false };
-  }
+  // A date an older build stamped from the entry timestamp is not a
+  // contribution date; ignore it so cached rows cannot re-enter a period.
+  const validDay = item.dateIsEntryDate ? null : firstParseableDay(item.date);
   if (validDay) return { date: validDay, derivedFromWeek: false, derivedFromEntry: false };
+  const validWeek = firstParseableDay(item.weekKey);
   if (validWeek) return { date: validWeek, derivedFromWeek: true, derivedFromEntry: false };
-  const entry = firstParseableDay(item.entryDate) ?? firstParseableDay(item.submittedAt);
-  if (entry) return { date: entry, derivedFromWeek: false, derivedFromEntry: true };
   return { date: null, derivedFromWeek: false, derivedFromEntry: false };
 }
 
-// Records with no resolvable date in any field. These must surface in an
-// honest undated section, never be dropped by a period filter while the
-// all-time ledger total still counts them.
-export function undatedContributions<T extends { date?: string | null; weekKey?: string | null; submittedAt?: string | null }>(items: T[]): T[] {
+// Records with no contribution date or week. These surface in an honest
+// undated section, never assigned to a period by their entry date.
+export function undatedContributions<T extends { date?: string | null; weekKey?: string | null; dateIsEntryDate?: boolean }>(items: T[]): T[] {
   return items.filter(item => !resolveContributionDate(item).date);
 }
 
-export function sortContributionsByDate<T extends { date?: string | null; weekKey?: string | null; submittedAt?: string | null }>(items: T[]): T[] {
+// Deterministic order: contribution date descending, then id ascending,
+// undated last. The same data reloads in the same order with the same
+// totals, whatever order the server returned.
+export function sortContributionsByDate<T extends { id?: string; date?: string | null; weekKey?: string | null; dateIsEntryDate?: boolean }>(items: T[]): T[] {
   return [...items].sort((a, b) => {
     const left = resolveContributionDate(a).date ?? "";
     const right = resolveContributionDate(b).date ?? "";
-    return right.localeCompare(left);
+    if (left !== right) return right.localeCompare(left);
+    return String(a.id ?? "").localeCompare(String(b.id ?? ""));
   });
 }
 
@@ -210,27 +323,22 @@ export function stripeContributionFee(amount: number): number {
   return Math.round((amount * 0.029 + 0.3) * 100) / 100;
 }
 
-// Batch 15 (Derrick Dec 21 11:55 PM): "I'm seeing all of the contributions
-// I've inputted for other people under my view." Manual rows an admin
-// enters for another member can arrive with the ENTERER's id in userId
-// while memberName/memberEmail name the contributor. My view must resolve
-// the contributor, never the enterer: contributor email/name that points
-// at another member wins over userId, an explicit name that is not the
-// viewer never defaults into My view, and a row whose contributor cannot
-// be determined stays out of My view (Club view still shows it).
+// Batch 18 My view: the contributor user_id decides — the signed-in id
+// or the viewer's membership id. Web writes the contributor's id on
+// every manual row (an admin entering for Jaylon writes Jaylon's id),
+// so user_id is trusted exactly as web trusts it. The Batch 15
+// name/email identity safety remains only as a fallback for rows that
+// arrive with no user_id at all; email/name never group totals.
 export type ContributionViewer = { id?: string | null; email?: string | null; name?: string | null; membershipId?: string | null };
 
 const normText = (value?: string | null) => value?.trim().toLowerCase() ?? "";
 const emailPrefix = (value?: string | null) => normText(value).split("@")[0] ?? "";
 
+// Grouping key is the contributor user_id only.
 export function contributionContributorKey(
   item: { userId?: string | null; memberName?: string | null; memberEmail?: string | null },
 ): string {
-  const email = normText(item.memberEmail);
-  if (email) return `email:${email}`;
-  const name = normText(item.memberName);
-  if (name && !/^(club\s+)?member$/.test(name)) return `name:${name}`;
-  return item.userId || "unknown";
+  return item.userId?.trim() ? String(item.userId) : "unknown";
 }
 
 function memberMatchesViewer(member: ContributionMember, viewer: ContributionViewer): boolean {
@@ -245,41 +353,36 @@ export function isOwnContribution(
   viewer: ContributionViewer,
   members: ContributionMember[] = [],
 ): boolean {
+  if (item.userId?.trim()) {
+    return Boolean(
+      (viewer.id && item.userId === viewer.id) ||
+      (viewer.membershipId && item.userId === viewer.membershipId),
+    );
+  }
+  // No contributor id on the row: Batch 15 identity safety. A row whose
+  // contributor cannot be determined stays out of My view.
   const viewerEmail = normText(viewer.email);
   const itemEmail = normText(item.memberEmail);
   const itemName = normText(item.memberName);
   const viewerNames = new Set([normText(viewer.name), normText(viewer.name).split(" ")[0], emailPrefix(viewer.email)].filter(Boolean));
   for (const member of members) {
     if (memberMatchesViewer(member, viewer)) {
-      if (viewer.id && member.userId === viewer.id) viewerNames.add(normText(member.name));
-      if (viewerEmail && normText(member.email) === viewerEmail) viewerNames.add(normText(member.name));
+      viewerNames.add(normText(member.name));
       continue;
     }
-    // Contributor fields pointing at another member beat any userId.
     if (itemEmail && normText(member.email) === itemEmail) return false;
     if (itemName && (normText(member.name) === itemName || emailPrefix(member.email) === itemName)) return false;
-    if (item.userId && (member.userId === item.userId || member.id === item.userId)) {
-      // userId belongs to another member; only an explicit viewer email
-      // on the row can override it.
-      return Boolean(viewerEmail && itemEmail === viewerEmail);
-    }
   }
   if (viewerEmail && itemEmail) return itemEmail === viewerEmail;
-  if (itemName && !/^(club\s+)?member$/.test(itemName)) {
-    // An explicit contributor name that is not the viewer is someone
-    // else's row, even when userId is the enterer (the viewer/admin).
-    return viewerNames.has(itemName);
-  }
-  if (item.userId && viewer.id && item.userId === viewer.id) return true;
-  if (item.userId && viewer.membershipId && item.userId === viewer.membershipId) return true;
+  if (itemName && !/^(club\s+)?member$/.test(itemName)) return viewerNames.has(itemName);
   return false;
 }
 
-// Earliest resolvable contribution day across loaded records. The period
-// navigator has no hard floor; this is the honest back-stop the UI can
-// name, and it moves earlier automatically as fuller history loads.
+// Earliest contribution day across loaded records. The period navigator
+// has no hard floor; this is the honest back-stop the UI can name, and
+// it moves earlier automatically as fuller history loads.
 export function earliestContributionDay(
-  items: Array<Pick<ContributionItem, "date" | "weekKey"> & { submittedAt?: string | null }>,
+  items: Array<Pick<ContributionItem, "date" | "weekKey"> & { dateIsEntryDate?: boolean }>,
 ): string | null {
   let earliest: string | null = null;
   for (const item of items) {
@@ -287,4 +390,145 @@ export function earliestContributionDay(
     if (day && (!earliest || day < earliest)) earliest = day;
   }
   return earliest;
+}
+
+// ─── Catch-up, computed like web CatchUpTracker ──────────────────────
+// Config lives on ClubSettings.catch_up_periods_json: a list of
+// {start_date, end_date, max_amount, frequency} periods. Expected per
+// member = sum over periods of (periods elapsed × max_amount); actual =
+// status-approved manual rows on/after the earliest period start,
+// grouped by user_id (placeholders are their own rows, as on web).
+// Catch-up = max(0, expected − actual); ahead at/above expected, on
+// track within 10%, behind below that. No config in the payload means
+// an honest empty result, never a server row of unknown origin.
+export type CatchUpPeriod = {
+  startDate: string;
+  endDate: string | null;
+  maxAmount: number;
+  frequency: "weekly" | "monthly" | "quarterly";
+};
+
+export type CatchUpRow = {
+  id: string;
+  userId: string;
+  userName: string;
+  periodKey: string;
+  amount: number;
+  status: "ahead" | "on_track" | "behind";
+  asOfDate: string;
+  notes: string | null;
+  totalContributed: number;
+  maxExpected: number;
+};
+
+function catchUpPeriodFrom(value: unknown): CatchUpPeriod | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const startDate = parseContributionDay((row.start_date ?? row.startDate) as string);
+  const endRaw = row.end_date ?? row.endDate;
+  const endDate = endRaw ? parseContributionDay(endRaw as string) : null;
+  const maxAmount = Number(row.max_amount ?? row.maxAmount);
+  const frequency = normStatus(row.frequency as string);
+  if (!startDate || !Number.isFinite(maxAmount) || maxAmount <= 0) return null;
+  if (frequency !== "weekly" && frequency !== "monthly" && frequency !== "quarterly") return null;
+  return { startDate, endDate, maxAmount, frequency };
+}
+
+export function parseCatchUpPeriods(config: unknown): CatchUpPeriod[] {
+  if (config == null) return [];
+  if (typeof config === "string") {
+    if (!config.trim()) return [];
+    try { return parseCatchUpPeriods(JSON.parse(config)); } catch { return []; }
+  }
+  if (Array.isArray(config)) {
+    return config.map(catchUpPeriodFrom).filter((period): period is CatchUpPeriod => period !== null);
+  }
+  if (typeof config === "object") {
+    const row = config as Record<string, unknown>;
+    for (const key of ["catch_up_periods_json", "catchUpPeriodsJson", "catch_up_periods", "catchUpPeriods", "periods"]) {
+      if (row[key] !== undefined) {
+        const periods = parseCatchUpPeriods(row[key]);
+        if (periods.length) return periods;
+      }
+    }
+    for (const key of ["settings", "clubSettings", "club_settings"]) {
+      if (row[key] !== undefined) {
+        const periods = parseCatchUpPeriods(row[key]);
+        if (periods.length) return periods;
+      }
+    }
+  }
+  return [];
+}
+
+// Ported from web periodsInRange: distinct Sun–Sat weeks, calendar
+// months, or calendar quarters touched by [start, min(end, today)].
+function catchUpPeriodsInRange(period: CatchUpPeriod, today: Date): number {
+  const start = new Date(`${period.startDate}T12:00:00`);
+  const rawEnd = period.endDate ? new Date(`${period.endDate}T12:00:00`) : today;
+  const effective = rawEnd < today ? rawEnd : today;
+  if (effective < start) return 0;
+  if (period.frequency === "weekly") {
+    const cursor = startOfContributionPeriod(start, "week");
+    let count = 0;
+    while (cursor <= effective) {
+      count += 1;
+      cursor.setDate(cursor.getDate() + 7);
+    }
+    return count;
+  }
+  if (period.frequency === "monthly") {
+    return Math.max(0, (effective.getFullYear() * 12 + effective.getMonth()) - (start.getFullYear() * 12 + start.getMonth()) + 1);
+  }
+  return Math.max(
+    0,
+    Math.floor((effective.getFullYear() * 12 + effective.getMonth()) / 3) -
+      Math.floor((start.getFullYear() * 12 + start.getMonth()) / 3) + 1,
+  );
+}
+
+export function computeCatchUp(
+  items: ContributionItem[],
+  config: unknown,
+  today: Date = new Date(),
+): CatchUpRow[] {
+  const periods = parseCatchUpPeriods(config);
+  if (!periods.length) return [];
+  const maxExpected = roundCents(
+    periods.reduce((sum, period) => sum + catchUpPeriodsInRange(period, today) * period.maxAmount, 0),
+  );
+  const cutoff = periods.map(period => period.startDate).sort()[0];
+  const totals = new Map<string, { userId: string; userName: string; total: number }>();
+  const ordered = [...items].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  for (const item of ordered) {
+    // Approved rows only, the same approved set as every other total.
+    if (!isApprovedContribution(item)) continue;
+    const day = resolveContributionDate(item).date;
+    if (!day || day < cutoff) continue;
+    const userId = item.userId?.trim() ? String(item.userId) : "";
+    if (!userId) continue;
+    const current = totals.get(userId) ?? {
+      userId,
+      userName: item.memberName?.trim() || item.memberEmail?.trim() || userId,
+      total: 0,
+    };
+    current.total = roundCents(current.total + item.amount);
+    totals.set(userId, current);
+  }
+  return [...totals.values()]
+    .map(member => ({
+      id: `catch-up:${member.userId}`,
+      userId: member.userId,
+      userName: member.userName,
+      periodKey: cutoff,
+      amount: roundCents(Math.max(0, maxExpected - member.total)),
+      status: (maxExpected <= 0 || member.total >= maxExpected * 0.9
+        ? member.total >= maxExpected && maxExpected > 0 ? "ahead" : "on_track"
+        : "behind") as CatchUpRow["status"],
+      asOfDate: dateKey(today),
+      notes: null,
+      totalContributed: member.total,
+      maxExpected,
+    }))
+    .sort((a, b) => b.totalContributed - a.totalContributed || a.userId.localeCompare(b.userId));
 }

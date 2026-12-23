@@ -46,18 +46,27 @@ describe("Club contribution system", () => {
     expect(contributionMemberName({userId:null,memberName:undefined,memberEmail:"alex@example.com"},roster)).toBe("Alex Rivera");
   });
 
-  it("normalizes server-owned approvals, catch-up, Stripe verification, and placeholder visibility", () => {
+  it("normalizes approvals, computed catch-up, Stripe verification, and placeholders (Batch 18)", () => {
     const result=normalizeClubData({
-      ledgerEntries:{items:[...items,{id:"backlog-1",userId:"u1",amount:25,status:"approved",date:"2026-11-01",contribution_date:"2026-10-12",created_date:"2026-11-01T18:00:00Z"}]},
+      // Manual rows are the record set; the ledger twin never appears.
+      manualContributions:{items:[...items,{id:"backlog-1",userId:"u1",memberName:"Alex",amount:25,status:"approved",date:"2026-10-12",week_key:"2026-10-11",created_date:"2026-11-01T18:00:00Z"}]},
+      ledgerEntries:{items:[{id:"entry-1",userId:"u1",amount:999,entry_type:"contribution",created_date:"2026-11-01T18:00:00Z"}]},
       pendingApprovals:[{id:"week-1",userId:"u2",userName:"Blair",weekKey:"2026-11-29",weekStart:"2026-11-29",weekEnd:"2026-12-05",totalAmount:75,status:"submitted"}],
-      catchUpAmounts:[{id:"gap-1",userId:"u2",userName:"Blair",periodKey:"2026-12",catchUpAmount:125,status:"due",asOfDate:"2026-12-08"}],
+      // Catch-up is computed from the period config + approved rows,
+      // like web CatchUpTracker — never a server catch-up row.
+      settings:{catch_up_periods_json:JSON.stringify([{start_date:"2026-12-06",end_date:"2026-12-12",max_amount:200,frequency:"weekly"}])},
       contributionPayment:{stripeEnabled:true,memberVerified:true,clubVerified:true,checkoutUrl:"https://checkout.stripe.com/example"},
       placeholders:[{id:"p1",displayName:"Offline Member",status:"active",assignedUserName:"Alex"}],
     },"club-1","contributions");
     expect(result.contributions.pendingApprovals[0]).toMatchObject({userName:"Blair",status:"submitted"});
-    expect(result.contributions.items.find(item=>item.id==="backlog-1")).toMatchObject({date:"2026-10-12",submittedAt:"2026-11-01T18:00:00Z"});
-    expect(result.contributions.catchUp[0]).toMatchObject({amount:125,status:"due"});
+    expect(result.contributions.items.find(item=>item.id==="backlog-1")).toMatchObject({date:"2026-10-12",submittedAt:"2026-11-01T18:00:00Z",approved:true});
+    expect(result.contributions.items.some(item=>item.id==="entry-1")).toBe(false);
+    // Approved in the catch-up window: u1 $50 (Dec 10) of $200 expected.
+    expect(result.contributions.catchUp).toEqual([expect.objectContaining({userId:"u1",amount:150,totalContributed:50,maxExpected:200,status:"behind"})]);
     expect(result.contributions.payment).toMatchObject({stripeEnabled:true,memberVerified:true,clubVerified:true});
     expect(result.contributions.placeholders[0].assignedUserName).toBe("Alex");
+    // All-time club total = approved manual sum (100+50+25); the pending
+    // $75 and the $999 ledger row never count.
+    expect(result.contributions.total).toBe(175);
   });
 });

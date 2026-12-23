@@ -97,34 +97,35 @@ describe("3 · brokerage Connect first tap", () => {
   });
 });
 
-describe("5 · contribution date + week_key, never created date", () => {
-  // Backdated fixture: every row was ENTERED Nov 6, 2026 (created date),
-  // but the contributions are FOR days spread across weeks, like the
-  // screenshot's 230 records that all read "For 2026-11-06".
-  const backdated = [
-    { id: "1", userId: "u1", amount: 35, date: "2026-11-06", weekKey: "2026-09-27" }, // date=entry day, week_key true
-    { id: "2", userId: "u1", amount: 35, date: "2026-11-06", weekKey: "2026-10-04" },
-    { id: "3", userId: "u1", amount: 35, date: "2026-10-14", weekKey: "2026-10-11" }, // exact day inside its week
-    { id: "4", userId: "u1", amount: 35, date: null, weekKey: "2026-10-18" }, // week only
-    { id: "5", userId: "u1", amount: 35, date: "2026-11-04", weekKey: "2026-11-01" },
+describe("5 · contribution date authoritative, week_key only when date absent (Batch 18)", () => {
+  // Web rule (Derrick Dec 22, mirror web exactly): the manual row's date
+  // is the day the contribution is FOR and wins over a disagreeing
+  // week_key; week_key is used only when date is absent; the entry date
+  // never assigns a period.
+  const rows = [
+    { id: "1", userId: "u1", amount: 35, status: "approved", date: "2026-11-06", weekKey: "2026-09-27" },
+    { id: "2", userId: "u1", amount: 35, status: "approved", date: "2026-11-06", weekKey: "2026-10-04" },
+    { id: "3", userId: "u1", amount: 35, status: "approved", date: "2026-10-14", weekKey: "2026-10-11" },
+    { id: "4", userId: "u1", amount: 35, status: "approved", date: null, weekKey: "2026-10-18" }, // week only
+    { id: "5", userId: "u1", amount: 35, status: "approved", date: "2026-11-04", weekKey: "2026-11-01" },
   ];
-  it("trusts week_key when the returned date sits outside that week", () => {
-    expect(resolveContributionDate(backdated[0])).toEqual({ date: "2026-09-27", derivedFromWeek: true, derivedFromEntry: false });
-    expect(resolveContributionDate(backdated[2])).toEqual({ date: "2026-10-14", derivedFromWeek: false, derivedFromEntry: false });
-    expect(resolveContributionDate(backdated[3])).toEqual({ date: "2026-10-18", derivedFromWeek: true, derivedFromEntry: false });
+  it("trusts the contribution date; week_key fills in only without one", () => {
+    expect(resolveContributionDate(rows[0])).toEqual({ date: "2026-11-06", derivedFromWeek: false, derivedFromEntry: false });
+    expect(resolveContributionDate(rows[2])).toEqual({ date: "2026-10-14", derivedFromWeek: false, derivedFromEntry: false });
+    expect(resolveContributionDate(rows[3])).toEqual({ date: "2026-10-18", derivedFromWeek: true, derivedFromEntry: false });
     expect(resolveContributionDate({ date: null, weekKey: null })).toEqual({ date: null, derivedFromWeek: false, derivedFromEntry: false });
   });
-  it("groups and totals by contribution week, not the Nov 6 entry day", () => {
-    const october = backdated.filter(item => contributionInPeriod(item, new Date("2026-10-15T12:00:00"), "month"));
-    expect(october.map(item => item.id).sort()).toEqual(["2", "3", "4"]);
-    expect(october.reduce((sum, item) => sum + item.amount, 0)).toBe(105);
-    const november = backdated.filter(item => contributionInPeriod(item, new Date("2026-11-15T12:00:00"), "month"));
-    expect(november.map(item => item.id)).toEqual(["5"]); // not all five on Nov 6
-    const week = contributionTotals(backdated as never, new Date("2026-10-11T12:00:00"), "week");
-    expect(week).toEqual([{ userId: "u1", name: "Club member", total: 35, count: 1 }]);
+  it("groups and totals by contribution date, approved rows only", () => {
+    const october = rows.filter(item => contributionInPeriod(item, new Date("2026-10-15T12:00:00"), "month"));
+    expect(october.map(item => item.id).sort()).toEqual(["3", "4"]);
+    expect(october.reduce((sum, item) => sum + item.amount, 0)).toBe(70);
+    const november = rows.filter(item => contributionInPeriod(item, new Date("2026-11-15T12:00:00"), "month"));
+    expect(november.map(item => item.id).sort()).toEqual(["1", "2", "5"]);
+    const week = contributionTotals(rows as never, new Date("2026-10-11T12:00:00"), "week");
+    expect(week).toEqual([{ userId: "u1", name: "Member record unavailable", total: 35, count: 1 }]);
   });
-  it("sorts newest contribution first", () => {
-    expect(sortContributionsByDate(backdated).map(item => item.id)).toEqual(["5", "4", "3", "2", "1"]);
+  it("sorts newest contribution first, id ascending on ties", () => {
+    expect(sortContributionsByDate(rows).map(item => item.id)).toEqual(["1", "2", "5", "4", "3"]);
   });
 });
 

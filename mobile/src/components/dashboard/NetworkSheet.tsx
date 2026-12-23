@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import {
   FlatList,
   Image,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -14,6 +13,7 @@ import type { NetworkMember } from "@contracts/v1";
 import { cosharesApi } from "@/services/api";
 import { filterNetworkMembers } from "@/features/dashboard/network";
 import { colors } from "@/theme/tokens";
+import { CoSharesSheet } from "@/components/sheet/CoSharesSheet";
 
 // Batch 10 fix 5 (Derrick, Dec 21 2026): Network Size as quick adds.
 // Searchable, emails shown, an Invite to button per person, and a picker
@@ -79,18 +79,7 @@ export function NetworkSheet({
   };
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={close}
-      statusBarTranslucent
-    >
-      <View style={s.overlay}>
-        <Pressable accessibilityLabel="Close" style={s.backdrop} onPress={close} />
-        <SafeAreaView edges={["bottom"]} style={s.sheetSafe}>
-          <View style={s.sheet}>
-            <View style={s.handle} />
+    <CoSharesSheet visible={visible} onClose={close} sheetStyle={s.sheet} contentStyle={{flexShrink:1,minHeight:0}}>
             <Text style={s.eyebrow}>YOUR NETWORK</Text>
             <Text style={s.title}>{networkSize ?? members.length} connections</Text>
             <Text style={s.copy}>
@@ -105,6 +94,7 @@ export function NetworkSheet({
               placeholderTextColor={colors.muted}
               autoCapitalize="none"
               autoCorrect={false}
+              returnKeyType="search"
               style={s.search}
             />
             {error ? (
@@ -258,10 +248,7 @@ export function NetworkSheet({
             <Text style={s.sheetNote}>
               Calculated from your current CoShares records
             </Text>
-          </View>
-        </SafeAreaView>
-      </View>
-    </Modal>
+    </CoSharesSheet>
   );
 }
 
@@ -276,7 +263,7 @@ const s = StyleSheet.create({
   copy: { color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 9, maxWidth: 345 },
   search: { minHeight: 52, borderRadius: 17, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 16, color: colors.deepForest, fontSize: 14, backgroundColor: colors.white, marginTop: 18 },
   error: { color: colors.danger, fontSize: 12, lineHeight: 18, marginTop: 12 },
-  list: { maxHeight: 420, marginTop: 8 },
+  list: { maxHeight: 420, marginTop: 8, flexShrink: 1, minHeight: 0 },
   rowWrap: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   row: { flexDirection: "row", alignItems: "center", gap: 13, paddingVertical: 13 },
   avatar: { width: 46, height: 46, borderRadius: 15, backgroundColor: "#EFF5EA" },

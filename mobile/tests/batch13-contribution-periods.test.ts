@@ -16,12 +16,13 @@ import { normalizeClubData } from "../src/adapters/base44/api";
 // "No records for this period", All-Time Ledger $7,080.00. Before
 // Batch 12 the same screen showed 230 backdated records entered Nov 6.
 //
-// Root cause: the mobile LedgerEntry DTO for those rows carries neither
-// a ledger `date` nor `week_key` — only the created/entry timestamp.
-// Pre-Batch-12 the adapter fell back to created_date (all 230 read
-// "For 2026-11-06"); Batch 12 removed that fallback, so every row
-// resolved to a null date and period filtering dropped all 230 while
-// the server all-time total kept counting them.
+// Batch 18 supersedes the Batch 13 entry-date fallback (Derrick Dec 22,
+// mirror web exactly): ManualContribution is the one record set, its
+// date is authoritative, week_key fills in only without a date, the
+// entry timestamp never assigns a period, LedgerEntry rows never enter
+// records, and all-time totals are the approved-manual sum. A payload
+// with only LedgerEntry rows therefore shows no records and an honest
+// incomplete-history flag instead of invented entry-date periods.
 
 const YEAR_2026 = new Date("2026-06-15T12:00:00");
 
@@ -44,9 +45,7 @@ function sundaysOf2026(): string[] {
 }
 
 describe("Batch 13 · Club contribution period-filter regression", () => {
-  it("reproduces Derrick's shape: 230 entry-dated-only rows show in Year 2026, total $7,080", () => {
-    // Exact regression payload shape: LedgerEntry rows whose only date
-    // is the Nov 6 backdated-entry timestamp — no date, no week_key.
+  it("ledger-only payload: no invented records, incomplete history flagged", () => {
     const result = normalizeClubData({
       myTotalContributed: 7080,
       clubTotalContributed: 21676,
@@ -61,71 +60,82 @@ describe("Batch 13 · Club contribution period-filter regression", () => {
         })),
       },
     }, "club-havok", "contributions");
-
-    expect(result.contributions.myTotal).toBe(7080); // all-time unchanged
-    expect(result.contributions.items).toHaveLength(230);
-    // Honest fallback: recorded day, flagged as entry date, never "For".
-    expect(result.contributions.items[0]).toMatchObject({ date: "2026-11-06", dateIsEntryDate: true });
-
-    const yearRows = result.contributions.items.filter(item => contributionInPeriod(item, YEAR_2026, "year"));
-    expect(yearRows).toHaveLength(230);
-    expect(yearRows.reduce((sum, item) => sum + item.amount, 0)).toBe(7080);
-    expect(contributionTotals(result.contributions.items, YEAR_2026, "year"))
-      .toEqual([{ userId: "u1", name: "Derrick Anderson", total: 7080, count: 230 }]);
-    // Entry-dated rows land in their recorded month/week, nowhere else.
-    expect(result.contributions.items.filter(item => contributionInPeriod(item, new Date("2026-11-15T12:00:00"), "month"))).toHaveLength(230);
-    expect(result.contributions.items.filter(item => contributionInPeriod(item, new Date("2026-10-15T12:00:00"), "month"))).toHaveLength(0);
+    expect(result.contributions.items).toHaveLength(0);
+    expect(result.contributions.total).toBeNull(); // never the server LedgerEntry sum
+    expect(result.contributions.myTotal).toBeNull();
+    expect(result.contributions.recordsLoaded).toBe(false);
+    expect(result.contributions.historyMayBeIncomplete).toBe(true);
   });
 
-  it("true week_keys spread 230 backdated records across 2026 weeks, months, and the year", () => {
+  it("230 approved manual rows spread across 2026 by their contribution dates, $7,080", () => {
     const sundays = sundaysOf2026();
     const result = normalizeClubData({
-      myTotalContributed: 7080,
-      ledgerEntries: {
-        items: AMOUNTS.map((amount, index) => ({
-          id: `entry-${index}`,
-          userId: "u1",
-          memberName: "Derrick Anderson",
-          amount,
-          status: "approved",
-          date: "2026-11-06", // entry day returned as `date`, disagrees with week_key
-          week_key: sundays[index % sundays.length],
-          created_date: "2026-11-06T18:00:00Z",
-        })),
+      myTotalContributed: 999999, // server LedgerEntry sum: ignored
+      clubTotalContributed: 999999,
+      manualContributions: {
+        items: AMOUNTS.map((amount, index) => {
+          const week = sundays[index % sundays.length];
+          const day = new Date(`${week}T12:00:00`);
+          day.setDate(day.getDate() + (index % 7));
+          return {
+            id: `manual-${index}`,
+            user_id: "u1",
+            user_name: "Derrick Anderson",
+            amount,
+            status: "approved",
+            date: day.getFullYear() === 2026 ? dateKey(day) : week,
+            week_key: week,
+            created_date: "2026-11-06T18:00:00Z", // entered Nov 6, FOR spread days
+          };
+        }),
       },
     }, "club-havok", "contributions");
     const items = result.contributions.items;
-    expect(result.contributions.myTotal).toBe(7080);
-    // Every record resolves to its true week (the Nov 1 week legitimately
-    // contains the Nov 6 entry day, so those few keep the exact day).
-    expect(items.every(item => !item.dateIsEntryDate)).toBe(true);
-    expect(items.filter(item => item.dateDerivedFromWeek).length).toBeGreaterThan(200);
-
+    expect(items).toHaveLength(230);
+    expect(result.contributions.total).toBe(7080); // approved-manual sum
+    expect(items.every(item => !item.dateIsEntryDate && item.approved)).toBe(true);
     const yearRows = items.filter(item => contributionInPeriod(item, YEAR_2026, "year"));
     expect(yearRows).toHaveLength(230);
-    expect(yearRows.reduce((sum, item) => sum + item.amount, 0)).toBe(7080);
+    expect(contributionTotals(items, YEAR_2026, "year"))
+      .toEqual([{ userId: "u1", name: "Derrick Anderson", total: 7080, count: 230 }]);
+    const months = new Set(items.map(item => String(item.date).slice(0, 7)));
+    expect(months.size).toBeGreaterThan(6);
+    // Deterministic order: date descending, id ascending on ties, and a
+    // shuffled reload of the same data yields identical order/totals.
+    const shuffled = normalizeClubData({
+      manualContributions: { items: [...items].reverse().map(item => ({
+        id: item.id, user_id: item.userId, user_name: item.memberName, amount: item.amount,
+        status: item.status, date: item.date, week_key: item.weekKey,
+      })) },
+    }, "club-havok", "contributions");
+    expect(shuffled.contributions.items.map(item => item.id)).toEqual(items.map(item => item.id));
+    expect(shuffled.contributions.total).toBe(7080);
+  });
 
-    // Month window subsets exactly the records whose week starts in it.
-    const november = items.filter(item => contributionInPeriod(item, new Date("2026-11-15T12:00:00"), "month"));
-    const expectedNovember = items.filter(item => item.date?.startsWith("2026-11"));
-    expect(november.map(item => item.id).sort()).toEqual(expectedNovember.map(item => item.id).sort());
-    expect(november.length).toBeGreaterThan(0);
-    expect(november.length).toBeLessThan(230);
-    expect(november.reduce((sum, item) => sum + item.amount, 0))
-      .toBe(expectedNovember.reduce((sum, item) => sum + item.amount, 0));
-
-    // Week window subsets exactly one Sunday week.
-    const weekAnchor = new Date("2026-10-14T12:00:00"); // Wednesday
-    const week = items.filter(item => contributionInPeriod(item, weekAnchor, "week"));
-    const expectedWeek = items.filter(item => item.date === "2026-10-11");
-    expect(week.map(item => item.id).sort()).toEqual(expectedWeek.map(item => item.id).sort());
-    expect(week.length).toBeGreaterThan(0);
+  it("date wins over a disagreeing week_key; week-only rows use their week", () => {
+    const result = normalizeClubData({
+      manualContributions: { items: [
+        { id: "dated", user_id: "u1", amount: 35, status: "approved", date: "2026-11-06", week_key: "2026-09-27", created_date: "2026-11-06T18:00:00Z" },
+        { id: "week-only", user_id: "u1", amount: 35, status: "approved", week_key: "2026-09-27", created_date: "2026-11-06T18:00:00Z" },
+        { id: "undated", user_id: "u1", amount: 35, status: "approved", created_date: "2026-11-06T18:00:00Z" },
+      ] },
+    }, "club-havok", "contributions");
+    const byId = Object.fromEntries(result.contributions.items.map(item => [item.id, item]));
+    expect(byId.dated.date).toBe("2026-11-06");
+    expect(byId["week-only"]).toMatchObject({ date: "2026-09-27", dateDerivedFromWeek: true });
+    expect(byId.undated.date).toBeNull();
+    // Undated approved row counts all-time, never in a period.
+    expect(result.contributions.total).toBe(105);
+    expect(contributionInPeriod(byId.undated, YEAR_2026, "year")).toBe(false);
+    expect(undatedContributions(result.contributions.items).map(item => item.id)).toEqual(["undated"]);
   });
 
   it("year boundaries: late-December weeks and entry dates stay in their own year", () => {
     expect(contributionInPeriod({ date: null, weekKey: "2025-12-28" }, YEAR_2026, "year")).toBe(false);
     expect(contributionInPeriod({ date: null, weekKey: "2026-12-27" }, YEAR_2026, "year")).toBe(true);
-    expect(contributionInPeriod({ date: null, weekKey: null, submittedAt: "2027-01-01T05:00:00Z" }, YEAR_2026, "year")).toBe(false);
+    // Entry/submitted timestamps never assign a period, even inside it.
+    expect(contributionInPeriod({ date: null, weekKey: null, dateIsEntryDate: true }, YEAR_2026, "year")).toBe(false);
+    expect(resolveContributionDate({ date: "2026-11-06", weekKey: null, submittedAt: "2026-11-06T18:00:00Z", dateIsEntryDate: true }).date).toBeNull();
     expect(contributionInPeriod({ date: "2026-01-01", weekKey: null }, YEAR_2026, "year")).toBe(true);
     expect(contributionInPeriod({ date: "2026-12-31", weekKey: null }, YEAR_2026, "year")).toBe(true);
   });
@@ -149,15 +159,15 @@ describe("Batch 13 · Club contribution period-filter regression", () => {
 
   it("adapter reads week_start and skips a garbage date alias for a valid one", () => {
     const result = normalizeClubData({
-      ledgerEntries: {
+      manualContributions: {
         items: [
           { id: "a", userId: "u1", amount: 35, status: "approved", week_start: "2026-09-27", created_date: "2026-11-06T18:00:00Z" },
           { id: "b", userId: "u1", amount: 35, status: "approved", contribution_date: "pending", date: "2026-10-14", created_date: "2026-11-06T18:00:00Z" },
         ],
       },
     }, "club-havok", "contributions");
-    expect(result.contributions.items[0]).toMatchObject({ date: "2026-09-27", dateDerivedFromWeek: true, dateIsEntryDate: false });
-    expect(result.contributions.items[1]).toMatchObject({ date: "2026-10-14", dateIsEntryDate: false });
+    expect(result.contributions.items.find(item => item.id === "a")).toMatchObject({ date: "2026-09-27", dateDerivedFromWeek: true, dateIsEntryDate: false });
+    expect(result.contributions.items.find(item => item.id === "b")).toMatchObject({ date: "2026-10-14", dateIsEntryDate: false });
   });
 
   it("a record with no usable date anywhere surfaces as undated, never silently dropped", () => {

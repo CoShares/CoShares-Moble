@@ -1,5 +1,7 @@
 import {useMemo,useState} from "react";
-import {FlatList,Modal,Pressable,StyleSheet,Text,TextInput,View} from "react-native";
+import { keyboardDoneProps } from "@/components/sheet/CoSharesSheet";
+import { CoSharesSheet } from "@/components/sheet/CoSharesSheet";
+import {FlatList,Pressable,StyleSheet,Text,TextInput,View, Keyboard} from "react-native";
 import {SafeAreaView,useSafeAreaInsets} from "react-native-safe-area-context";
 import {useActivityView} from "@/services/useActivityView";
 import {CLOSED_DATE_PRESETS,CLOSED_FILTER_LADDER,CLOSED_SORTS,closedFiltersActive,closedPositionCounts,closedPositionMembers,filterClosedPositions,resetClosedFilters,type CircleClosedPosition,type ClosedFilterSection,type ClosedFilterState} from "@/features/circle/closed-positions";
@@ -42,22 +44,22 @@ export function ClosedPositionsModal({visible,rows,close}:{visible:boolean;rows:
   if(section==="date")return CLOSED_DATE_PRESETS.map(item=>chip(item.label,filters.preset===item.id,()=>patch({preset:item.id})));
   return CLOSED_SORTS.map(item=>chip(item.label,filters.sort===item.id,()=>patch({sort:item.id})));
  };
- return <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={close}><SafeAreaView edges={["left","right","bottom"]} style={[s.safe,{paddingTop:Math.max(insets.top,54)}]}>
+ return <CoSharesSheet visible={visible} onClose={close} height="100%" maxHeight="100%" sheetStyle={{paddingHorizontal:0,paddingTop:0,borderTopLeftRadius:0,borderTopRightRadius:0}} contentStyle={{flex:1}}><SafeAreaView edges={["left","right","bottom"]} style={[s.safe,{paddingTop:Math.max(insets.top,54)}]}>
   <View style={s.header}><View style={{flex:1}}><Text style={s.eye}>SHARED CLOSED POSITIONS</Text><Text style={s.title}>{counts.total} of {allCounts.total} positions</Text><Text style={s.sub}>{counts.winners} winners · {counts.losers} losers{counts.unclassified?` · ${counts.unclassified} without shared gain/loss`:""}</Text><View style={s.rule}/></View><Pressable accessibilityLabel="Close closed positions" onPress={close} style={s.close}><Text style={s.closeText}>×</Text></Pressable></View>
-  <TextInput accessibilityLabel="Search closed positions by ticker" value={filters.query} onChangeText={query=>patch({query})} autoCapitalize="characters" placeholder="Search ticker or member" placeholderTextColor={colors.muted} style={s.search}/>
+  <TextInput returnKeyType="search" onSubmitEditing={()=>Keyboard.dismiss()} accessibilityLabel="Search closed positions by ticker" value={filters.query} onChangeText={query=>patch({query})} autoCapitalize="characters" placeholder="Search ticker or member" placeholderTextColor={colors.muted} style={s.search}/>
   <FlatList data={filtered} keyExtractor={(item,index)=>`${item.member_id}-${item.position_key}-${index}`} initialNumToRender={15} maxToRenderPerBatch={20} windowSize={9} removeClippedSubviews contentContainerStyle={s.list}
    ListHeaderComponent={<View style={s.card}>
    <View style={s.cardHead}><Text style={s.cardTitle}>Refine</Text>{active?<Pressable accessibilityRole="button" accessibilityLabel="Reset closed position filters" onPress={reset} style={s.reset}><Text style={s.resetText}>Reset filters</Text></Pressable>:null}</View>
    {CLOSED_FILTER_LADDER.map((section,index)=><View key={section.id} style={[s.section,index>0&&s.sectionRule]}>
     <Text accessibilityRole="header" style={s.sectionLabel}>{section.label}</Text>
     <View style={s.wrap}>{chipsFor(section.id)}</View>
-    {section.id==="date"&&filters.preset==="custom"?<View style={s.custom}><TextInput accessibilityLabel="Closed positions start date" value={filters.customStart} onChangeText={customStart=>patch({customStart})} placeholder="Start · YYYY-MM-DD" placeholderTextColor={colors.muted} style={s.dateInput}/><TextInput accessibilityLabel="Closed positions end date" value={filters.customEnd} onChangeText={customEnd=>patch({customEnd})} placeholder="End · YYYY-MM-DD" placeholderTextColor={colors.muted} style={s.dateInput}/></View>:null}
+    {section.id==="date"&&filters.preset==="custom"?<View style={s.custom}><TextInput keyboardType="numbers-and-punctuation" returnKeyType="done" {...keyboardDoneProps} accessibilityLabel="Closed positions start date" value={filters.customStart} onChangeText={customStart=>patch({customStart})} placeholder="Start · YYYY-MM-DD" placeholderTextColor={colors.muted} style={s.dateInput}/><TextInput keyboardType="numbers-and-punctuation" returnKeyType="done" {...keyboardDoneProps} accessibilityLabel="Closed positions end date" value={filters.customEnd} onChangeText={customEnd=>patch({customEnd})} placeholder="End · YYYY-MM-DD" placeholderTextColor={colors.muted} style={s.dateInput}/></View>:null}
     {section.id==="date"&&customInvalid?<Text style={s.note}>Enter a valid start and end date to filter by close date.</Text>:null}
    </View>)}
   </View>}
    ListEmptyComponent={<View style={s.emptyCard}><Text style={s.empty}>No shared closed positions match these filters. Only positions members share under Closed Positions appear here.</Text>{active?<Pressable accessibilityRole="button" accessibilityLabel="Reset closed position filters" onPress={reset} style={s.emptyReset}><Text style={s.emptyResetText}>Reset filters</Text></Pressable>:null}</View>}
    renderItem={({item})=><View style={s.item}><View style={{flex:1}}><Text style={s.symbol}>{item.symbol||"Closed position"}</Text>{item.member_name?<Text style={s.member}>{item.member_name}</Text>:null}<Text style={s.meta}>{[item.asset_type,item.close_date?`Closed ${dateLabel(item.close_date)}`:"",item.quantity!=null?`${item.quantity.toLocaleString()} shares`:"",item.cost_basis!=null?`Cost ${money(item.cost_basis)}`:"",item.proceeds!=null?`Proceeds ${money(item.proceeds)}`:""].filter(Boolean).join(" · ")}</Text></View><View style={s.values}>{item.total_gain_loss!=null?<Text style={[s.gain,item.total_gain_loss<0&&s.loss]}>{signedMoney(item.total_gain_loss)}</Text>:null}{item.return_pct!=null?<Text style={[s.returnPct,item.return_pct<0&&s.loss]}>{item.return_pct>0?"+":""}{item.return_pct.toFixed(2)}%</Text>:null}{item.total_gain_loss==null&&item.return_pct==null?<Text style={s.notShared}>Gain not shared</Text>:null}</View></View>}/>
- </SafeAreaView></Modal>;
+ </SafeAreaView></CoSharesSheet>;
 }
 
 const shadow={shadowColor:colors.deepForest,shadowOpacity:.04,shadowRadius:12,shadowOffset:{width:0,height:6}} as const;

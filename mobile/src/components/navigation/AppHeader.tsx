@@ -1,6 +1,7 @@
 import { router } from "expo-router";
+import { CoSharesSheet } from "@/components/sheet/CoSharesSheet";
 import { useState } from "react";
-import { Image, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, spacing } from "@/theme/tokens";
 
@@ -14,18 +15,13 @@ export function AppHeader() {
     <View style={styles.brand}><Image source={require("../../../assets/coshares-mark.png")} style={styles.mark} resizeMode="contain" /><Text style={styles.wordmark}>CoShares</Text></View>
     <Pressable accessibilityRole="button" accessibilityLabel="Open menu" onPress={() => setMenuOpen(true)} style={({ pressed }) => [styles.menuButton, pressed && styles.pressed]}><View style={styles.menuLine} /><View style={[styles.menuLine, styles.menuLineShort]} /></Pressable>
   </View></SafeAreaView>
-  <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)} statusBarTranslucent>
-    <Pressable accessibilityLabel="Close menu" style={styles.overlay} onPress={() => setMenuOpen(false)}>
-      <Pressable accessibilityRole="menu" style={styles.sheet} onPress={event => event.stopPropagation()}>
-        <View style={styles.sheetHandle} /><View style={styles.sheetBrand}><Image source={require("../../../assets/coshares-mark.png")} style={styles.sheetMark} resizeMode="contain" /><View><Text style={styles.sheetTitle}>CoShares</Text><Text style={styles.sheetSubtitle}>Private member access</Text></View></View>
+  <CoSharesSheet visible={menuOpen} onClose={() => setMenuOpen(false)} accessibilityLabel="Close menu" sheetStyle={[styles.sheet,{paddingBottom:12}]}><View style={styles.sheetBrand}><Image source={require("../../../assets/coshares-mark.png")} style={styles.sheetMark} resizeMode="contain" /><View><Text style={styles.sheetTitle}>CoShares</Text><Text style={styles.sheetSubtitle}>Private member access</Text></View></View>
         <Text style={styles.sectionLabel}>NAVIGATE</Text>
         <Pressable accessibilityRole="menuitem" onPress={() => go("/(tabs)")} style={({ pressed }) => [styles.menuItem, pressed && styles.itemPressed]}><Text style={styles.menuItemText}>Dashboard</Text><Text style={styles.arrow}>›</Text></Pressable>
         <Pressable accessibilityRole="menuitem" onPress={() => go("/(tabs)/social")} style={({ pressed }) => [styles.menuItem, pressed && styles.itemPressed]}><Text style={styles.menuItemText}>Social</Text><Text style={styles.arrow}>›</Text></Pressable>
         <View style={styles.divider} />
         <Pressable accessibilityRole="menuitem" onPress={() => go("/(tabs)/settings")} style={({ pressed }) => [styles.menuItem, pressed && styles.itemPressed]}><Text style={styles.menuItemText}>Profile & settings</Text><Text style={styles.arrow}>›</Text></Pressable>
-      </Pressable>
-    </Pressable>
-  </Modal></>;
+  </CoSharesSheet></>;
 }
 
 const styles = StyleSheet.create({

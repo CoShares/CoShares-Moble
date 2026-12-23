@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import {
   Animated,
   Image,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -11,6 +10,7 @@ import {
   type GestureResponderEvent,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { CoSharesSheet } from "../sheet/CoSharesSheet";
 import {
   dismissBackdropOpacity,
   doubleTapTransform,
@@ -234,7 +234,7 @@ export function PhotoViewer({ photo, onClose }: { photo: ViewerPhoto | null; onC
 
   if (!photo) return null;
   return (
-    <Modal visible transparent animationType="none" onRequestClose={onClose} accessibilityViewIsModal>
+    <CoSharesSheet visible onClose={onClose} dismissible={false} backDismissible showHandle={false} animationType="none" safeBottom={false} height="100%" maxHeight="100%" sheetStyle={{paddingHorizontal:0,paddingTop:0,borderTopLeftRadius:0,borderTopRightRadius:0,backgroundColor:VIEWER_BACKDROP}} contentStyle={{flex:1}}>
       <View style={s.root}>
         <Animated.View
           style={[s.stage, { opacity: fade }]}
@@ -271,7 +271,7 @@ export function PhotoViewer({ photo, onClose }: { photo: ViewerPhoto | null; onC
           <Text style={s.hint}>Pinch to zoom · drag up or down to close</Text>
         </SafeAreaView>
       </View>
-    </Modal>
+    </CoSharesSheet>
   );
 }
 

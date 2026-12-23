@@ -44,7 +44,7 @@ describe("Batch 14 · dated contribution sources", () => {
       stripeVerification: { member: "Verified", club: "Verified", eligible: true },
     }, "club-havok", "contributions");
     expect(result.contributions.items).toHaveLength(230);
-    expect(result.contributions.myTotal).toBe(7080);
+    expect(result.contributions.total).toBe(7080); // approved-manual sum; ledger twins ignored
     const year = result.contributions.items.filter(i => contributionInPeriod(i, new Date("2026-06-15T12:00:00"), "year"));
     expect(year).toHaveLength(230);
     expect(year.reduce((s, i) => s + i.amount, 0)).toBe(7080);
@@ -54,28 +54,30 @@ describe("Batch 14 · dated contribution sources", () => {
     expect(stripeGate(result.contributions.payment).ready).toBe(true);
   });
 
-  it("reversal and unmatched ledger entries survive; pending Stripe excluded", () => {
+  it("ledger entries never enter records; settled Stripe dropped, pending Stripe displays (Batch 18)", () => {
     const result = normalizeClubData({
       section: "contributions", myTotalContributed: 65, clubTotalContributed: 65,
       manualContributions: { items: [
         { id: "m1", user_id: "u1", amount: 100, date: "2026-03-02", week_key: "2026-03-01", status: "approved" },
+        // Approved manual twin of the settled Stripe row s2: counted once.
+        { id: "m2", user_id: "u1", amount: 25, date: "2026-03-04", week_key: "2026-03-01", status: "approved", source: "stripe" },
       ]},
       stripeContributions: { items: [
         { id: "s1", user_id: "u1", contribution_amount: 50, date: "2026-03-03", week_key: "2026-03-01", payment_status: "pending" },
-        { id: "s2", user_id: "u1", contribution_amount: 25, date: "2026-03-04", week_key: "2026-03-01", payment_status: "completed" },
+        { id: "s2", user_id: "u1", contribution_amount: 25, date: "2026-03-04", week_key: "2026-03-01", payment_status: "completed", manual_contribution_id: "m2" },
+        { id: "s3", user_id: "u1", contribution_amount: 40, date: "2026-03-05", week_key: "2026-03-01", payment_status: "failed" },
       ]},
       ledgerEntries: { items: [
         { id: "e1", user_id: "u1", amount: 100, entry_type: "contribution", created_date: "2026-03-02T12:00:00Z" },
-        { id: "e2", user_id: "u1", amount: 25, entry_type: "contribution", created_date: "2026-03-04T12:00:00Z" },
         { id: "e3", user_id: "u1", amount: -60, entry_type: "reversal", created_date: "2026-03-05T12:00:00Z" },
         { id: "e4", user_id: "u2", amount: 40, entry_type: "contribution", created_date: "2026-03-06T12:00:00Z" },
-        { id: "e5", user_id: "u1", amount: 999, entry_type: "fee", created_date: "2026-03-06T12:00:00Z" },
       ]},
       stripeVerification: { memberIdentity: { status: "Verified" }, clubAccount: { status: "Action Required" } },
     }, "club-havok", "contributions");
     const ids = result.contributions.items.map(i => i.id).sort();
-    expect(ids).toEqual(["e3", "e4", "m1", "s2"]);
-    expect(result.contributions.items.reduce((s, i) => s + i.amount, 0)).toBe(105);
+    expect(ids).toEqual(["m1", "m2", "s1"]); // pending Stripe displays, never counts
+    expect(result.contributions.items.find(i => i.id === "s1")).toMatchObject({ approved: false, pending: true });
+    expect(result.contributions.total).toBe(125); // approved manual only
     const gate = stripeGate(result.contributions.payment);
     expect(gate.ready).toBe(false);
     expect(gate.kind).toBe("club_not_verified");

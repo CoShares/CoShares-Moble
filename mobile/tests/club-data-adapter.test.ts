@@ -82,7 +82,7 @@ describe("Club mobile DTO normalization",()=>{
     expect(governance.governance.proposals[0]).toMatchObject({canVote:false,yesVotes:3,noVotes:1,abstainVotes:2});
 
     const contributions=normalizeClubData({clubTotalContributed:21676,manualContributions:{items:[{id:"contribution-1",userId:"user-1",memberName:"Derrick",amount:6800,status:"approved",date:"2026-09-01"}]},weekSubmissions:[],placeholders:[]},"club-1","contributions");
-    expect(contributions.contributions).toMatchObject({total:21676,items:[expect.objectContaining({id:"contribution-1",amount:6800})]});
+    expect(contributions.contributions).toMatchObject({total:6800,items:[expect.objectContaining({id:"contribution-1",amount:6800})]});
 
     const reports=normalizeClubData({reports:{items:[{id:"report-1",reportName:"Club summary",summary:{total:22286}}]}},"club-1","reports");
     expect(reports.reports[0]).toMatchObject({id:"report-1",title:"Club summary",summary:{total:22286}});
@@ -123,10 +123,10 @@ describe("Club mobile DTO normalization",()=>{
       {id:"member-j",userId:"jaylon",name:"infojaylonford",contributionTotal:5437,ownershipPercent:25.08,contributionPercent:25.08},
     ];
     const contributions=[
-      {id:"k-1",userId:"keondre",memberName:"Ke'Ondre Davis",amount:4000},
-      {id:"k-2",userId:"keondre",memberName:"Ke'Ondre Davis",amount:260},
-      {id:"j-1",userId:"jaylon",memberName:"infojaylonford",amount:4500},
-      {id:"j-2",userId:"jaylon",memberName:"infojaylonford",amount:452},
+      {id:"k-1",userId:"keondre",memberName:"Ke'Ondre Davis",amount:4000,status:"approved"},
+      {id:"k-2",userId:"keondre",memberName:"Ke'Ondre Davis",amount:260,status:"approved"},
+      {id:"j-1",userId:"jaylon",memberName:"infojaylonford",amount:4500,status:"approved"},
+      {id:"j-2",userId:"jaylon",memberName:"infojaylonford",amount:452,status:"approved"},
     ];
     const result=mergeMemberContributionData(roster,contributions,21676);
     expect(result[0].contributionTotal).toBe(4260);

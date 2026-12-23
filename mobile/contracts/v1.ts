@@ -126,7 +126,7 @@ export type PortfolioDto = z.infer<typeof PortfolioDtoSchema>;
 const ClubString=z.string().nullable().optional(),ClubNumber=z.number().nullable().optional();
 const ClubContributionItemSchema=z.object({
  id:z.string(),userId:ClubString,memberName:z.string().optional(),memberEmail:ClubString,amount:z.number(),status:z.string(),date:ClubString,weekKey:ClubString,dateDerivedFromWeek:z.boolean().optional(),dateIsEntryDate:z.boolean().optional(),source:ClubString,notes:ClubString,type:ClubString,
- paymentStatus:ClubString,paymentReference:ClubString,enteredById:ClubString,weekSubmissionId:ClubString,memberVerified:z.boolean().nullable().optional(),clubVerified:z.boolean().nullable().optional(),submittedAt:ClubString,approvedAt:ClubString,reviewedBy:ClubString,
+ paymentStatus:ClubString,paymentReference:ClubString,enteredById:ClubString,weekSubmissionId:ClubString,approved:z.boolean().optional(),pending:z.boolean().optional(),memberVerified:z.boolean().nullable().optional(),clubVerified:z.boolean().nullable().optional(),submittedAt:ClubString,approvedAt:ClubString,reviewedBy:ClubString,
 }).passthrough();
 const ClubWeekSchema=z.object({
  id:z.string(),userId:z.string(),userName:z.string(),weekKey:z.string(),weekStart:z.string(),weekEnd:z.string(),totalAmount:z.number(),status:z.string(),isHistorical:z.boolean(),reviewedBy:z.string(),reviewedAt:z.string(),rejectionReason:z.string(),catchUpAmount:ClubNumber,
@@ -140,7 +140,7 @@ export const ClubDataSchema=z.object({
  portfolio:PortfolioDtoSchema.optional(),
  governance:z.object({proposals:z.array(z.object({id:z.string(),title:z.string(),description:ClubString,status:z.string(),deadline:ClubString,yesVotes:z.number().default(0),noVotes:z.number().default(0),abstainVotes:z.number().default(0),userVote:ClubString,canVote:z.boolean().default(false)}).passthrough()).default([])}).passthrough().default({proposals:[]}),
  contributions:z.object({
-  total:ClubNumber,myTotal:ClubNumber,ownershipPercent:ClubNumber,
+  total:ClubNumber,myTotal:ClubNumber,ownershipPercent:ClubNumber,historyMayBeIncomplete:z.boolean().default(false),recordsLoaded:z.boolean().default(false),
   items:z.array(ClubContributionItemSchema).default([]),weekSubmissions:z.array(ClubWeekSchema).default([]),pendingApprovals:z.array(ClubWeekSchema).default([]),catchUp:z.array(ClubCatchUpSchema).default([]),
   placeholders:z.array(z.object({id:z.string(),displayName:z.string(),notes:z.string(),status:z.string(),assignedUserId:ClubString,assignedUserName:ClubString}).passthrough()).default([]),
   payment:z.object({stripeEnabled:z.boolean().default(false),stripeEnabledKnown:z.boolean().default(false),memberVerified:z.boolean().default(false),memberVerificationKnown:z.boolean().default(false),memberVerificationStatus:z.enum(["Verified","Pending","Not Started","Action Required"]).nullable().optional(),clubVerified:z.boolean().default(false),clubVerificationKnown:z.boolean().default(false),clubVerificationStatus:z.enum(["Verified","Pending","Not Started","Action Required"]).nullable().optional(),checkoutUrl:ClubString,unavailableReason:ClubString}).passthrough().default({stripeEnabled:false,memberVerified:false,clubVerified:false}),
