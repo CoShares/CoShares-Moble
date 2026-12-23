@@ -147,3 +147,30 @@ export function reviewPayRoute(product: ReviewProductId, context?: string): stri
 export function creditPackRoute(credits: number, context?: string): string {
   return reviewPayRoute(`credits-${credits}` as ReviewProductId, context);
 }
+
+// Batch 26 (Derrick Dec 23 screenshot): banner "(This record is no longer
+// available.)" = mobile's own 404/NOT_FOUND mapping on the Solo
+// subscription invoke. The pasted mobileGetSoloData handler returns 404
+// only when resolveSoloOwner finds no SoloProfile for the session (or the
+// deployed function route itself 404s); mobile sends no soloProfileId, so
+// no stale id is involved. Fallback: read the member's own SoloProfile
+// record directly by the known Solo id (web parity — web reads the entity
+// directly), Tier/Status columns only. Primary answer always wins when it
+// carries Tier/Status; direct read only on primary error/empty; if both
+// fail the primary error (now carrying the server message) surfaces.
+export async function resolveSoloSubscriptionRead<T extends { subscription?: SubscriptionLike }>(
+  primary: () => Promise<T>,
+  direct: () => Promise<T>,
+): Promise<T> {
+  let primaryError: unknown, primaryResult: T | undefined;
+  try {
+    primaryResult = await primary();
+    if (subscriptionAnswered(primaryResult?.subscription)) return primaryResult;
+  } catch (error) { primaryError = error; }
+  try {
+    const result = await direct();
+    if (subscriptionAnswered(result?.subscription)) return result;
+  } catch { /* fall through to primary error */ }
+  if (primaryError) throw primaryError;
+  return primaryResult as T;
+}

@@ -9,6 +9,7 @@ import {sanitizeCircleDataPayload} from "../../features/circle/sanitize-circle-d
 import {recordActivity,type ActivityAction,type ActivityEnvironmentType} from "../../services/activity";
 import {approvedContributionSum,approvedSubmissionIdSet,computeCatchUp,isApprovedContribution,isRejectedContribution,parseCatchUpPeriods,resolveContributionDate,sortContributionsByDate} from "../../features/club/contributions";
 import {memberVerificationFrom,normalizeStripePayment} from "../../features/club/stripe-verification";
+import {resolveSoloSubscriptionRead} from "../../features/upsell/membership";
 import {parsePaymentSheetSession} from "../../payments/review";
 // Batch 10 Activity Ledger: meaningful mutations record once, here at the
 // shared API layer, after the server confirms the member action. Views are
@@ -400,7 +401,17 @@ export const base44Api: CoSharesApi = {
   soloOverview: () => invoke("mobileGetSoloOverview", {}, v => SoloOverviewSchema.parse(v)),
   // Batch 24: Tier/Status from the Solo ledger itself (live, signed-in
   // member only). No soloProfileId sent: server picks the caller profile.
-  soloSubscription: () => invoke("mobileGetSoloData", {action:"subscription"}, v => SoloSubscriptionSchema.parse(v)),
+  soloSubscription: () => resolveSoloSubscriptionRead(
+    () => invoke("mobileGetSoloData", {action:"subscription"}, v => SoloSubscriptionSchema.parse(v)),
+    async () => {
+      const soloProfileId = await soloEnvironmentId();
+      return socialClient(async client => {
+        const record:any = await client.entities.SoloProfile.get(soloProfileId);
+        if (!record || String(record.id) !== String(soloProfileId)) throw new ServiceError("not_found","Solo profile not found.");
+        return SoloSubscriptionSchema.parse(record);
+      });
+    },
+  ),
   soloPortfolio: (body:Record<string,unknown>={}) => invoke("mobileGetSoloPortfolio", body, v => SoloPortfolioSchema.parse(v)),
   soloBrokerage: () => invoke("mobileGetSoloBrokerage", {}, v => SoloBrokerageDetailSchema.parse(v)),
   startSoloBrokerage: (brokerageId:string,idempotencyKey?:string) => withActivity(invoke("mobileStartSoloBrokerage", {brokerageId,returnUrl:"coshares://flow/callback",idempotencyKey,idempotency_key:idempotencyKey}, v => SoloBrokerageActionSchema.parse(v)),"brokerage_connect_started","solo"),

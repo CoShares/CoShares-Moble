@@ -15,7 +15,7 @@ export function normalizeServiceError(error:unknown):ServiceError{
  if(status===401||value?.message==="AUTHENTICATION_REQUIRED"||code==="UNAUTHORIZED")return new ServiceError("unauthenticated","Please sign in again.");
  if(code==="ELITE_REQUIRED")return new ServiceError("forbidden","This report requires an active Elite Solo membership.");
  if(status===403||code==="FORBIDDEN")return new ServiceError("forbidden","You do not have access to this information.");
- if(status===404||code==="NOT_FOUND")return new ServiceError("not_found","This record is no longer available.");
+ if(status===404||code==="NOT_FOUND"){const m=typeof (nested as {message?:unknown}|undefined)?.message==="string"?(nested as {message:string}).message:typeof value?.message==="string"&&value.message&&!/^Request failed/.test(value.message)?value.message:undefined;return new ServiceError("not_found",m?m.slice(0,240):"This record is no longer available.");}
  if(value?.name==="ZodError")return new ServiceError("invalid_response","We could not read the response. Please retry.");
  // Preserve a plain server message (capped) instead of discarding it: a
  // rejected privacy/comparison write must say why, not just "retry".
