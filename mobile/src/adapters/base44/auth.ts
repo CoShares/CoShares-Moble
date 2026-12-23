@@ -26,14 +26,26 @@ async function randomState() {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// Web has no /login route; Base44 hosted login intercepts it and drops
+// from_url, stranding the member on the web dashboard. The real sign-in
+// route is /auth/login (MobileLoginEntry). Rewrite defensively so a stale
+// EXPO_PUBLIC_*_LOGIN_URL env value cannot reintroduce the bug.
+export function resolveLoginUrl(loginUrl: string) {
+  const url = new URL(loginUrl);
+  if (url.pathname === "/login" || url.pathname === "/login/") url.pathname = "/auth/login";
+  return url;
+}
+
 export async function beginHostedLogin(loginUrl: string) {
   await clearSession();
+  const login = resolveLoginUrl(loginUrl);
   const attempt: StoredAttempt = { state: await randomState(), startedAt: Date.now() };
   await SecureStore.setItemAsync(STATE_KEY, JSON.stringify(attempt), { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
   const callbackUrl = Linking.createURL("auth/callback", { queryParams: { state: attempt.state } });
-  const bridgeUrl = new URL("/mobile-auth/callback", loginUrl);
+  const bridgeUrl = new URL("/mobile-auth/callback", login);
   bridgeUrl.searchParams.set("state", attempt.state);
-  const url = `${loginUrl}${loginUrl.includes("?") ? "&" : "?"}from_url=${encodeURIComponent(bridgeUrl.toString())}`;
+  login.searchParams.set("from_url", bridgeUrl.toString());
+  const url = login.toString();
   const result = await WebBrowser.openAuthSessionAsync(url, callbackUrl);
   if (result.type !== "success") {
     await SecureStore.deleteItemAsync(STATE_KEY);

@@ -56,3 +56,51 @@ describe("hosted Base44 login", () => {
     expect(secureItems.has("coshares.base44.accessToken")).toBe(false);
   });
 });
+
+describe("native login return (Batch 19)", () => {
+  const state = "07".repeat(32);
+  beforeEach(() => {
+    secureItems.clear();
+    vi.clearAllMocks();
+    sdk.me.mockResolvedValue({ id: "user-1", email: "member@example.com", role: "user", app_id: "68af168d9a8ec965957c3bb4" });
+    sdk.createClient.mockImplementation(() => ({ auth: { me: sdk.me }, cleanup: sdk.cleanup }));
+    browser.open.mockResolvedValue({ type: "success", url: `coshares://auth/callback?state=${state}&access_token=${"a".repeat(20)}` });
+  });
+
+  it("rewrites the nonexistent /login route to /auth/login, keeping from_url", async () => {
+    const { beginHostedLogin } = await import("../src/auth/session");
+    await expect(beginHostedLogin("https://www.co-shares.com/login")).resolves.toMatchObject({ status: "success" });
+    const opened = new URL(browser.open.mock.calls[0][0]);
+    expect(opened.pathname).toBe("/auth/login");
+    expect(opened.searchParams.get("from_url")).toBe(`https://www.co-shares.com/mobile-auth/callback?state=${state}`);
+    expect(browser.open.mock.calls[0][1]).toContain("coshares://auth/callback?state=");
+  });
+
+  it("cancel/dismiss clears the attempt and stores no token", async () => {
+    browser.open.mockResolvedValue({ type: "cancel" });
+    const { beginHostedLogin } = await import("../src/auth/session");
+    await expect(beginHostedLogin("https://www.co-shares.com/auth/login")).resolves.toMatchObject({ status: "cancel" });
+    expect(secureItems.has("coshares.base44.accessToken")).toBe(false);
+    expect(secureItems.has("coshares.auth.attempt")).toBe(false);
+  });
+
+  it("rejects a callback with mismatched state", async () => {
+    browser.open.mockResolvedValue({ type: "success", url: `coshares://auth/callback?state=${"09".repeat(32)}&access_token=${"a".repeat(20)}` });
+    const { beginHostedLogin } = await import("../src/auth/session");
+    await expect(beginHostedLogin("https://www.co-shares.com/auth/login")).rejects.toThrow(/state mismatch/i);
+    expect(secureItems.has("coshares.base44.accessToken")).toBe(false);
+  });
+
+  it("repeated login replaces the session cleanly", async () => {
+    const { beginHostedLogin, restoreSession } = await import("../src/auth/session");
+    await beginHostedLogin("https://www.co-shares.com/login");
+    await expect(beginHostedLogin("https://www.co-shares.com/login")).resolves.toMatchObject({ status: "success" });
+    await expect(restoreSession()).resolves.toMatchObject({ email: "member@example.com" });
+  });
+
+  it("expired attempt is rejected", async () => {
+    const { isAuthAttemptFresh } = await import("../src/services/auth-callback");
+    expect(isAuthAttemptFresh(Date.now() - 11 * 60 * 1000)).toBe(false);
+    expect(isAuthAttemptFresh(Date.now())).toBe(true);
+  });
+});
