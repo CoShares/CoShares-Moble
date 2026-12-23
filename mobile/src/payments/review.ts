@@ -67,26 +67,81 @@ export function subscriptionReview(input: {
   productTitle: string;
   displayPrice: string;
   trialLabel?: string | null;
+  amount?: number;
+  detail?: string;
+  badge?: string;
 }): ReviewModel {
   return {
     title: "Order summary",
-    badge: "Monthly",
+    badge: input.badge ?? "Monthly",
     lines: [
       {
         label: input.productTitle,
-        detail: input.trialLabel
+        detail: input.detail ?? (input.trialLabel
           ? `${input.trialLabel}, then ${input.displayPrice} / month`
-          : `${input.displayPrice} / month`,
-        amount: Number.NaN,
+          : `${input.displayPrice} / month`),
+        amount: input.amount ?? Number.NaN,
       },
     ],
-    total: Number.NaN,
+    total: input.trialLabel ? 0 : (input.amount ?? Number.NaN),
     totalLabel: "Total due today",
     note: "Payment is charged to your Apple ID at confirmation. The subscription renews monthly until cancelled — cancel anytime in your Apple ID subscription settings at least 24 hours before renewal.",
     payLabel: input.trialLabel ? "Start with Apple" : `Pay ${input.displayPrice} with Apple`,
     secureLine: "Processed securely by Apple. CoShares never sees your card details.",
   };
 }
+
+
+// Batch 21 (Derrick Dec 23): Review & pay for EVERY product, rendered from
+// catalog copy so each screen exists for App Store Connect review
+// screenshots before StoreKit products go live. Pay stays disabled with an
+// honest reason until the product is confirmed — never a fake purchase.
+export function eliteReview(trialEligible: boolean): ReviewModel {
+  return subscriptionReview({
+    productTitle: "CoShares Elite",
+    displayPrice: "$5.00",
+    amount: 5,
+    trialLabel: trialEligible ? "1 month free" : null,
+    detail: trialEligible
+      ? "1 month free, then $5.00 / month. Cancel anytime before the trial ends and you pay nothing."
+      : "$5.00 / month",
+  });
+}
+
+export function premiumCircleReview(): ReviewModel {
+  return subscriptionReview({
+    productTitle: "Premium Circle",
+    displayPrice: "$25.00",
+    amount: 25,
+    detail: "$25.00 / month · up to 40 members",
+  });
+}
+
+// Premium Club and Premium Circle are both $25 (Derrick, Dec 23).
+export function premiumClubReview(): ReviewModel {
+  return subscriptionReview({
+    productTitle: "Premium Club",
+    displayPrice: "$25.00",
+    amount: 25,
+    detail: "$25.00 / month · Advanced Club reports, brokerage connection, and AI Coach for your Club",
+  });
+}
+
+export function creditPackReview(pack: { price: number; credits: number }): ReviewModel {
+  return {
+    title: "Order summary",
+    badge: "One-time",
+    lines: [{ label: `${pack.credits} AI Coach credits`, detail: "Added to your balance after Apple confirms payment", amount: pack.price }],
+    total: pack.price,
+    totalLabel: "Total due today",
+    note: "Payment is charged to your Apple ID at confirmation. Credits are added once CoShares verifies the purchase — never from the app alone.",
+    payLabel: `Pay ${money(pack.price)} with Apple`,
+    secureLine: "Processed securely by Apple. CoShares never sees your card details.",
+  };
+}
+
+export const PRODUCT_UNAVAILABLE_REASON =
+  "Available in the app once Apple confirms this product. Nothing is charged today.";
 
 // Which sheet opens behind the big pay button for a Club contribution.
 // The native Stripe Payment Sheet needs all three: the native module in

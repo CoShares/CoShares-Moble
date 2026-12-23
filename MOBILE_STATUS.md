@@ -1,6 +1,12 @@
 # CoShares Mobile Status
 
-Last updated: December 22, 2026
+Last updated: December 23, 2026
+
+## December 23: Batch 21 — Review & pay for every product (zero Base44 credits)
+
+- Derrick Dec 23: Review & pay existed only for Club contributions in practice — Billing rendered IAP cards only when StoreKit products loaded and canPurchase, so with App Store Connect products not yet live he saw only the unavailable card. Now Billing always renders a Review & pay screen per product from catalog copy: CoShares Elite (1 month free, then $5.00/mo, total due today $0.00, trial terms plain; drops to $5.00 today when trial ineligible), Premium Circle $25.00/mo, Premium Club $25.00/mo (price settled Dec 23 — Premium Club and Premium Circle are both $25), AI Coach credit packs $5/150, $10/350, $20/800. Pay buttons disabled with honest reason until Apple confirms each product; live Elite StoreKit flow unchanged when products load. Screens are screenshot-ready for App Store Connect product review; the Elite trial is the same product screenshot showing trial terms, not a separate product.
+- Rename: Premium Club, not Club Premium, everywhere user-facing (catalog eyebrow/copy/CTA, billing benefits, Club brokerage copy). Internal alias kept.
+- Verification: strict TypeScript clean; full suite 561/561 across 75 files (556 Batch 20 baseline + 5 new; invokes mocked). Zero Base44 credits. Base: main f701953 (Batch 20 merged). Device check + ASC screenshots pending Derrick merge.
 
 ## December 22: Batch 18 minimal — TestFlight cut (zero Base44 credits used building/testing)
 

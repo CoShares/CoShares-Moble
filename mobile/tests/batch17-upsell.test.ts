@@ -43,10 +43,10 @@ describe("Batch 17 general upsell", () => {
     expect(workspace).not.toContain("verified StoreKit purchase service");
   });
 
-  it("Club Premium: benefits shown, conflicted price never printed", () => {
+  it("Premium Club: benefits shown, $25/month (settled Dec 23, same as Premium Circle)", () => {
     const offer = clubPremiumOffer();
-    expect(offer.priceLabel).toBeNull();
-    expect(JSON.stringify(offer)).not.toMatch(/\$(20|25)/);
+    expect(offer.priceLabel).toBe("$25/month");
+    expect(JSON.stringify(offer)).not.toMatch(/\$20/);
     expect(read("src/components/club/ClubReportStudio.tsx")).toContain("clubPremiumOffer()");
     expect(read("app/environment/club/[environmentId]/accounts.tsx")).toContain("clubPremiumOffer()");
   });

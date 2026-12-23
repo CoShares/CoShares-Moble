@@ -1,10 +1,10 @@
 // General upsell catalog (Batch 17). One source for every product pitch in
 // the app, so copy, prices, and gates stay consistent and testable.
-// Prices are Derrick's recorded prices only. Club Premium price is in
-// conflict ($25 web vs $20 in-app, unresolved), so it is never printed here.
+// Prices are Derrick's recorded prices only. Premium Club and Premium
+// Circle are both $25/month (Derrick, Dec 23).
 // Trial copy is only produced when the server payload confirms eligibility.
 
-export type UpsellProductId = "elite" | "premium-circle" | "club-premium" | "ai-credits";
+export type UpsellProductId = "elite" | "premium-circle" | "premium-club" | "ai-credits";
 
 export type UpsellOffer = {
   product: UpsellProductId;
@@ -19,6 +19,7 @@ export type UpsellOffer = {
 
 export const ELITE_PRICE_LABEL = "$5/month";
 export const PREMIUM_CIRCLE_PRICE_LABEL = "$25/month · up to 40 members";
+export const PREMIUM_CLUB_PRICE_LABEL = "$25/month";
 export const AI_CREDIT_PACKS = [
   { price: 5, credits: 150 },
   { price: 10, credits: 350 },
@@ -72,16 +73,15 @@ export function premiumCircleOffer(options: { isAdmin: boolean; circleId?: strin
   };
 }
 
-export function clubPremiumOffer(): UpsellOffer {
+export function premiumClubOffer(): UpsellOffer {
   return {
-    product: "club-premium",
-    eyebrow: "CLUB PREMIUM",
+    product: "premium-club",
+    eyebrow: "PREMIUM CLUB",
     title: "Premium Club tools",
-    copy: "Advanced Club reports, brokerage connection, and AI Coach for your Club live in Club Premium. See plans for current pricing.",
+    copy: "Advanced Club reports, brokerage connection, and AI Coach for your Club live in Premium Club.",
     benefits: ["Advanced financial and annual reports", "Club brokerage connection", "AI Coach for the Club"],
-    // Price intentionally omitted: $25 web vs $20 in-app conflict is unresolved.
-    priceLabel: null,
-    ctaLabel: "See Club Premium plans",
+    priceLabel: PREMIUM_CLUB_PRICE_LABEL,
+    ctaLabel: "See Premium Club plans",
     route: "/billing",
   };
 }
@@ -119,5 +119,8 @@ export const BILLING_BENEFITS: { title: string; copy: string }[] = [
   { title: "Connect your brokerages", copy: "Elite connects your accounts so holdings, trades, and performance live in one place." },
   { title: "Advanced reports", copy: "Deeper analysis across every connected account — the full picture, not screenshots." },
   { title: "AI Coach credits", copy: "Monthly credits so Coach can answer from your real portfolio." },
-  { title: "Group tools", copy: "Premium Circle and Club Premium give leaders comparison, reporting, and room to grow." },
+  { title: "Group tools", copy: "Premium Circle and Premium Club give leaders comparison, reporting, and room to grow." },
 ];
+
+// Back-compat alias; user-facing name is Premium Club (Derrick, Dec 23).
+export const clubPremiumOffer = premiumClubOffer;
